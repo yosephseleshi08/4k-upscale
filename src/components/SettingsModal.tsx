@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Link2,
   Loader2,
   X,
 } from 'lucide-react';
@@ -14,20 +15,33 @@ interface SettingsModalProps {
   isOpen: boolean;
   initialApiKey: string;
   initialSimulateError: boolean;
+  initialCrmBaseUrl: string;
+  initialCrmSecretToken: string;
   onClose: () => void;
-  onSave: (apiKey: string, simulateError: boolean) => void;
+  onSave: (
+    apiKey: string,
+    simulateError: boolean,
+    crmBaseUrl: string,
+    crmSecretToken: string
+  ) => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   initialApiKey,
   initialSimulateError,
+  initialCrmBaseUrl,
+  initialCrmSecretToken,
   onClose,
   onSave,
 }) => {
   const [draftKey, setDraftKey] = useState(initialApiKey);
   const [simulateError, setSimulateError] = useState(initialSimulateError);
+  const [crmBaseUrl, setCrmBaseUrl] = useState(initialCrmBaseUrl);
+  const [crmSecretToken, setCrmSecretToken] = useState(initialCrmSecretToken);
+
   const [showKey, setShowKey] = useState(false);
+  const [showCrmToken, setShowCrmToken] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [verifyFeedback, setVerifyFeedback] = useState<{
     type: 'success' | 'error';
@@ -38,10 +52,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (isOpen) {
       setDraftKey(initialApiKey);
       setSimulateError(initialSimulateError);
+      setCrmBaseUrl(initialCrmBaseUrl);
+      setCrmSecretToken(initialCrmSecretToken);
       setVerifyFeedback(null);
       setShowKey(false);
+      setShowCrmToken(false);
     }
-  }, [isOpen, initialApiKey, initialSimulateError]);
+  }, [
+    isOpen,
+    initialApiKey,
+    initialSimulateError,
+    initialCrmBaseUrl,
+    initialCrmSecretToken,
+  ]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -93,20 +116,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onSave(draftKey.trim(), simulateError);
+    onSave(
+      draftKey.trim(),
+      simulateError,
+      crmBaseUrl.trim().replace(/\/+$/, ''),
+      crmSecretToken.trim()
+    );
     onClose();
   };
 
   const handleUseDemoMode = () => {
     setDraftKey('');
     setVerifyFeedback(null);
-    onSave('', simulateError);
+    onSave(
+      '',
+      simulateError,
+      crmBaseUrl.trim().replace(/\/+$/, ''),
+      crmSecretToken.trim()
+    );
     onClose();
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
@@ -114,7 +147,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-lg rounded-xl bg-[#11141B] border border-white/10 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-lg rounded-xl bg-[#11141B] border border-white/10 shadow-2xl overflow-hidden my-auto">
         <div className="flex items-center justify-between px-6 py-4 border-b border-white/[0.08]">
           <div className="flex items-center gap-2.5">
             <KeyRound className="w-4 h-4 text-blue-400 shrink-0" aria-hidden="true" />
@@ -122,7 +155,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               id="settings-modal-title"
               className="text-base font-semibold text-[#F4F6FA] tracking-tight"
             >
-              Replicate API Settings
+              API &amp; CRM Settings
             </h2>
           </div>
           <button
@@ -135,80 +168,156 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-5">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label
-                htmlFor="replicate-api-key"
-                className="text-sm font-medium text-[#E2E8F0]"
-              >
-                Replicate API Key (Optional)
-              </label>
-              <span className="text-xs text-[#94A0B8]">
-                {draftKey.trim() ? 'Live Replicate Mode' : 'Free Local GPU Active'}
-              </span>
+        <form onSubmit={handleSubmit} className="p-6 space-y-6">
+          {/* Replicate API Section */}
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="replicate-api-key"
+                  className="text-sm font-medium text-[#E2E8F0]"
+                >
+                  Replicate API Key (Optional)
+                </label>
+                <span className="text-xs text-[#94A0B8]">
+                  {draftKey.trim() ? 'Live Replicate Mode' : 'Free Local GPU Active'}
+                </span>
+              </div>
+
+              <div className="relative flex items-center">
+                <input
+                  id="replicate-api-key"
+                  type={showKey ? 'text' : 'password'}
+                  value={draftKey}
+                  onChange={(e) => {
+                    setDraftKey(e.target.value);
+                    setVerifyFeedback(null);
+                  }}
+                  placeholder="r8_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="w-full rounded-lg bg-[#0A0C10] border border-white/12 px-3.5 py-2.5 pr-11 text-sm font-mono text-[#F4F6FA] placeholder:text-[#5B6478] focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowKey((prev) => !prev)}
+                  className="absolute right-2 px-2 py-1 text-xs text-[#94A0B8] hover:text-white rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  aria-label={showKey ? 'Hide API key' : 'Show API key'}
+                >
+                  {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+
+              <p className="text-xs text-[#94A0B8] leading-relaxed">
+                Leave blank to use PixelBoost&apos;s{' '}
+                <span className="text-[#E2E8F0] font-medium">Free Unlimited Local GPU Engine</span>{' '}
+                for 1 or 1,000+ images directly in your browser.
+              </p>
             </div>
 
-            <div className="relative flex items-center">
-              <input
-                id="replicate-api-key"
-                type={showKey ? 'text' : 'password'}
-                value={draftKey}
-                onChange={(e) => {
-                  setDraftKey(e.target.value);
-                  setVerifyFeedback(null);
-                }}
-                placeholder="r8_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-                autoComplete="off"
-                spellCheck={false}
-                className="w-full rounded-lg bg-[#0A0C10] border border-white/12 px-3.5 py-2.5 pr-20 text-sm font-mono text-[#F4F6FA] placeholder:text-[#5B6478] focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
-              />
+            <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={() => setShowKey((prev) => !prev)}
-                className="absolute right-2 px-2 py-1 text-xs text-[#94A0B8] hover:text-white rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                aria-label={showKey ? 'Hide API key' : 'Show API key'}
+                onClick={handleVerify}
+                disabled={verifying || !draftKey.trim()}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg border border-white/12 bg-white/[0.04] text-[#E2E8F0] hover:bg-white/[0.08] disabled:opacity-45 disabled:pointer-events-none transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
               >
-                {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                {verifying && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Verify Key
               </button>
+
+              {verifyFeedback && (
+                <div
+                  className={`flex items-center gap-1.5 text-xs ${
+                    verifyFeedback.type === 'success' ? 'text-emerald-400' : 'text-red-400'
+                  }`}
+                >
+                  {verifyFeedback.type === 'success' ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>{verifyFeedback.message}</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* CRM Integration Section */}
+          <div className="pt-5 border-t border-white/[0.08] space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Link2 className="w-4 h-4 text-purple-400 shrink-0" aria-hidden="true" />
+                <h3 className="text-sm font-semibold text-[#F4F6FA]">CRM Integration</h3>
+              </div>
+              <span className="text-xs text-[#94A0B8]">Outreach Engine Pro</span>
+            </div>
+
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="crm-base-url"
+                  className="block text-xs font-medium text-[#CBD5E1]"
+                >
+                  CRM Base URL
+                </label>
+                <input
+                  id="crm-base-url"
+                  type="url"
+                  value={crmBaseUrl}
+                  onChange={(e) => setCrmBaseUrl(e.target.value)}
+                  placeholder="https://crm.ridgewebstudio.com"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="w-full rounded-lg bg-[#0A0C10] border border-white/12 px-3.5 py-2.5 text-sm font-mono text-[#F4F6FA] placeholder:text-[#5B6478] focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500 transition-colors"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="crm-secret-token"
+                  className="block text-xs font-medium text-[#CBD5E1]"
+                >
+                  CRM Secret Token
+                </label>
+                <div className="relative flex items-center">
+                  <input
+                    id="crm-secret-token"
+                    type={showCrmToken ? 'text' : 'password'}
+                    value={crmSecretToken}
+                    onChange={(e) => setCrmSecretToken(e.target.value)}
+                    placeholder="Enter Bearer token"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="w-full rounded-lg bg-[#0A0C10] border border-white/12 px-3.5 py-2.5 pr-11 text-sm font-mono text-[#F4F6FA] placeholder:text-[#5B6478] focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500 transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowCrmToken((prev) => !prev)}
+                    className="absolute right-2 px-2 py-1 text-xs text-[#94A0B8] hover:text-white rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+                    aria-label={showCrmToken ? 'Hide CRM token' : 'Show CRM token'}
+                  >
+                    {showCrmToken ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
             </div>
 
             <p className="text-xs text-[#94A0B8] leading-relaxed">
-              No paid API key is required. Leave this blank to use PixelBoost&apos;s{' '}
-              <span className="text-[#E2E8F0] font-medium">Free Unlimited Local GPU Engine</span>{' '}
-              for 1 or 1,000+ images directly in your browser. Optionally paste a Replicate key to
-              use <span className="font-mono text-[#CBD5E1]">nightmareai/real-esrgan</span> in the cloud.
+              Sends upscaled 4K evidence images via{' '}
+              <span className="font-mono text-[#CBD5E1]">
+                POST /api/leads/[id]/evidence
+              </span>{' '}
+              as <span className="font-mono text-[#CBD5E1]">multipart/form-data</span>.
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={handleVerify}
-              disabled={verifying || !draftKey.trim()}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg border border-white/12 bg-white/[0.04] text-[#E2E8F0] hover:bg-white/[0.08] disabled:opacity-45 disabled:pointer-events-none transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-            >
-              {verifying && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              Verify Key
-            </button>
-
-            {verifyFeedback && (
-              <div
-                className={`flex items-center gap-1.5 text-xs ${
-                  verifyFeedback.type === 'success' ? 'text-emerald-400' : 'text-red-400'
-                }`}
-              >
-                {verifyFeedback.type === 'success' ? (
-                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                ) : (
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span>{verifyFeedback.message}</span>
-              </div>
-            )}
-          </div>
-
-          <div className="pt-2 border-t border-white/[0.08]">
+          {/* Testing Toggle */}
+          <div className="pt-4 border-t border-white/[0.08]">
             <label className="flex items-start gap-3 cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -232,7 +341,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onClick={handleUseDemoMode}
               className="px-3.5 py-2 text-xs font-medium text-[#94A0B8] hover:text-white rounded-lg hover:bg-white/[0.05] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             >
-              Clear Key &amp; Use Free Local GPU
+              Clear Replicate Key
             </button>
 
             <div className="flex items-center gap-2.5">

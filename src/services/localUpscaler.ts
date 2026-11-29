@@ -18,8 +18,8 @@ export interface LocalUpscaleOutput {
 }
 
 const VERTEX_SHADER_SRC = `#version 300 es
-in vec2 a_position;
-in vec2 a_texCoord;
+layout(location = 0) in vec2 a_position;
+layout(location = 1) in vec2 a_texCoord;
 out vec2 v_texCoord;
 void main() {
   gl_Position = vec4(a_position, 0.0, 1.0);
@@ -186,7 +186,8 @@ class WebGL2UpscaleRunner {
   private gl: WebGL2RenderingContext;
   private bicubicProgram: WebGLProgram;
   private casProgram: WebGLProgram;
-  private vao: WebGLVertexArrayObject;
+  private fboVao: WebGLVertexArrayObject;
+  private screenVao: WebGLVertexArrayObject;
   private maxTextureSize: number;
 
   constructor() {
@@ -206,29 +207,46 @@ class WebGL2UpscaleRunner {
     this.bicubicProgram = createProgram(gl, VERTEX_SHADER_SRC, BICUBIC_FRAGMENT_SRC);
     this.casProgram = createProgram(gl, VERTEX_SHADER_SRC, CAS_FRAGMENT_SRC);
 
+    // Pass 1 VAO (FBO render): UNPACK_FLIP_Y_WEBGL=0 stores image top-left at (0,0)
+    // and FBO row 0 corresponds to NDC y=-1, preserving (0,0) at top-left in midTex.
+    this.fboVao = this.createQuadVao(
+      new Float32Array([
+        -1, -1, 0, 0,
+         1, -1, 1, 0,
+        -1,  1, 0, 1,
+         1,  1, 1, 1,
+      ])
+    );
+
+    // Pass 2 VAO (Default framebuffer -> toBlob): canvas top-left is NDC (-1, +1),
+    // which must sample (u=0, v=0) from midTex so output orientation is never flipped.
+    this.screenVao = this.createQuadVao(
+      new Float32Array([
+        -1, -1, 0, 1,
+         1, -1, 1, 1,
+        -1,  1, 0, 0,
+         1,  1, 1, 0,
+      ])
+    );
+  }
+
+  private createQuadVao(quadData: Float32Array): WebGLVertexArrayObject {
+    const gl = this.gl;
     const vao = gl.createVertexArray();
     if (!vao) throw new Error('Failed to create VAO');
-    this.vao = vao;
     gl.bindVertexArray(vao);
 
-    // Full-screen quad (positions + texCoords interleaved)
-    const quadData = new Float32Array([
-      -1, -1, 0, 0,
-       1, -1, 1, 0,
-      -1,  1, 0, 1,
-       1,  1, 1, 1,
-    ]);
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, quadData, gl.STATIC_DRAW);
 
-    const posLoc = gl.getAttribLocation(this.bicubicProgram, 'a_position');
-    const texLoc = gl.getAttribLocation(this.bicubicProgram, 'a_texCoord');
-    gl.enableVertexAttribArray(posLoc);
-    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 16, 0);
-    gl.enableVertexAttribArray(texLoc);
-    gl.vertexAttribPointer(texLoc, 2, gl.FLOAT, false, 16, 8);
+    // Explicit locations 0 (a_position) and 1 (a_texCoord) match VERTEX_SHADER_SRC
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
     gl.bindVertexArray(null);
+    return vao;
   }
 
   getMaxSize(): number {
@@ -248,7 +266,7 @@ class WebGL2UpscaleRunner {
     this.canvas.width = outWidth;
     this.canvas.height = outHeight;
 
-    // Upload source texture (flip Y so canvas toBlob reads right-side up)
+    // Allocate GPU textures for two-pass bicubic + sharpening pipeline
     const srcTex = gl.createTexture();
     const midTex = gl.createTexture();
     const fbo = gl.createFramebuffer();
@@ -258,7 +276,8 @@ class WebGL2UpscaleRunner {
     }
 
     try {
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+      // Never flip during texture unpack; handle orientation deterministically via screenVao
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
       gl.bindTexture(gl.TEXTURE_2D, srcTex);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -267,7 +286,6 @@ class WebGL2UpscaleRunner {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
 
       // Intermediate texture at 4K output dimensions
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
       gl.bindTexture(gl.TEXTURE_2D, midTex);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -297,7 +315,7 @@ class WebGL2UpscaleRunner {
       // Pass 1: Catmull-Rom 16-tap Bicubic Upscale -> midTex
       gl.viewport(0, 0, outWidth, outHeight);
       gl.useProgram(this.bicubicProgram);
-      gl.bindVertexArray(this.vao);
+      gl.bindVertexArray(this.fboVao);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, srcTex);
       gl.uniform1i(gl.getUniformLocation(this.bicubicProgram, 'u_image'), 0);
@@ -312,6 +330,7 @@ class WebGL2UpscaleRunner {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, outWidth, outHeight);
       gl.useProgram(this.casProgram);
+      gl.bindVertexArray(this.screenVao);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, midTex);
       gl.uniform1i(gl.getUniformLocation(this.casProgram, 'u_image'), 0);

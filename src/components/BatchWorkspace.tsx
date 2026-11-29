@@ -12,9 +12,12 @@ import {
   Loader2,
   Pause,
   Play,
+  Send,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
+import { sendEvidenceToCrm } from '../services/crmService';
 import {
   upscaleSourceLocally,
   type OutputFormat,
@@ -22,6 +25,7 @@ import {
 } from '../services/localUpscaler';
 import { formatBytes } from '../services/upscaleService';
 import type { BatchItemStatus, BatchQueueItem } from '../types/upscaler';
+import { LeadIdModal } from './LeadIdModal';
 
 interface DirectoryHandleLike {
   getFileHandle: (
@@ -62,7 +66,17 @@ function makeUniqueOutputName(
   return candidate;
 }
 
-export const BatchWorkspace: React.FC = () => {
+interface BatchWorkspaceProps {
+  crmBaseUrl: string;
+  crmSecretToken: string;
+  onOpenSettings: () => void;
+}
+
+export const BatchWorkspace: React.FC<BatchWorkspaceProps> = ({
+  crmBaseUrl,
+  crmSecretToken,
+  onOpenSettings,
+}) => {
   const [items, setItems] = useState<BatchQueueItem[]>([]);
   const [sharpness, setSharpness] = useState<SharpnessPreset>('crisp');
   const [outputFormat, setOutputFormat] = useState<OutputFormat>('image/jpeg');
@@ -75,6 +89,14 @@ export const BatchWorkspace: React.FC = () => {
   const [notice, setNotice] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
+  const [crmTargetItem, setCrmTargetItem] = useState<BatchQueueItem | null>(null);
+  const [sendingItemId, setSendingItemId] = useState<string | null>(null);
+  const [crmModalError, setCrmModalError] = useState<string | null>(null);
+  const [crmToast, setCrmToast] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
   const [statusFilter, setStatusFilter] = useState<'all' | BatchItemStatus>('all');
   const [page, setPage] = useState(1);
 
@@ -83,6 +105,7 @@ export const BatchWorkspace: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const stopRequestedRef = useRef(false);
+  const toastTimerRef = useRef<number | null>(null);
   const itemsRef = useRef<BatchQueueItem[]>(items);
   itemsRef.current = items;
 
@@ -95,7 +118,53 @@ export const BatchWorkspace: React.FC = () => {
       folderInputRef.current.setAttribute('webkitdirectory', '');
       folderInputRef.current.setAttribute('directory', '');
     }
+    return () => {
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
   }, []);
+
+  const showToast = (type: 'success' | 'error', message: string) => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setCrmToast({ type, message });
+    toastTimerRef.current = window.setTimeout(() => {
+      setCrmToast(null);
+    }, 5500);
+  };
+
+  const handleOpenCrmPrompt = (item: BatchQueueItem) => {
+    setCrmModalError(null);
+    setCrmTargetItem(item);
+  };
+
+  const handleSendToCrmSubmit = async (leadId: string) => {
+    if (!crmTargetItem?.outputBlob) return;
+    setCrmModalError(null);
+    setSendingItemId(crmTargetItem.id);
+
+    try {
+      await sendEvidenceToCrm({
+        crmBaseUrl,
+        crmSecretToken,
+        leadId,
+        blob: crmTargetItem.outputBlob,
+        filename: crmTargetItem.name,
+      });
+
+      setCrmTargetItem(null);
+      showToast('success', `Evidence sent to Lead ${leadId} successfully.`);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to send evidence to CRM.';
+      setCrmModalError(msg);
+      showToast('error', msg);
+    } finally {
+      setSendingItemId(null);
+    }
+  };
 
   const stats = useMemo(() => {
     let queued = 0;
@@ -782,14 +851,34 @@ export const BatchWorkspace: React.FC = () => {
                     </td>
                     <td className="py-2.5 px-4 text-right whitespace-nowrap">
                       {item.outputBlob ? (
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadSingleItem(item)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[#F4F6FA] transition-colors"
-                        >
-                          <Download className="w-3 h-3" />
-                          Save
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadSingleItem(item)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[#F4F6FA] transition-colors"
+                          >
+                            <Download className="w-3 h-3" />
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            disabled={sendingItemId === item.id}
+                            onClick={() => handleOpenCrmPrompt(item)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-purple-600 hover:bg-purple-500 text-white font-medium disabled:opacity-60 transition-colors"
+                          >
+                            {sendingItemId === item.id ? (
+                              <>
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                                Sending...
+                              </>
+                            ) : (
+                              <>
+                                <Send className="w-3 h-3" />
+                                Send to CRM
+                              </>
+                            )}
+                          </button>
+                        </div>
                       ) : (
                         <span className="text-[#5B6478]">
                           {item.savedToDisk ? 'On Disk' : '—'}
@@ -830,6 +919,47 @@ export const BatchWorkspace: React.FC = () => {
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      <LeadIdModal
+        isOpen={Boolean(crmTargetItem)}
+        filename={crmTargetItem?.name || ''}
+        hasCrmBaseUrl={crmBaseUrl.trim().length > 0}
+        isSending={Boolean(sendingItemId)}
+        errorMessage={crmModalError}
+        onClose={() => {
+          if (!sendingItemId) setCrmTargetItem(null);
+        }}
+        onSubmit={handleSendToCrmSubmit}
+        onOpenSettings={onOpenSettings}
+      />
+
+      {/* Toast Notification */}
+      {crmToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 right-5 z-50 max-w-sm rounded-xl border px-4 py-3 shadow-2xl flex items-center gap-3 text-xs font-medium ${
+            crmToast.type === 'success'
+              ? 'bg-emerald-950/95 border-emerald-500/40 text-emerald-100'
+              : 'bg-red-950/95 border-red-500/40 text-red-100'
+          }`}
+        >
+          {crmToast.type === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          ) : (
+            <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+          )}
+          <span className="leading-snug">{crmToast.message}</span>
+          <button
+            type="button"
+            onClick={() => setCrmToast(null)}
+            className="p-1 rounded hover:bg-white/10 text-current/70 hover:text-current shrink-0"
+            aria-label="Dismiss notification"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
     </section>

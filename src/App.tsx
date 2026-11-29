@@ -25,6 +25,8 @@ import type {
 
 const STORAGE_KEY_API = 'pixelboost_replicate_api_key';
 const STORAGE_KEY_SIMULATE_ERR = 'pixelboost_simulate_error';
+const STORAGE_KEY_CRM_URL = 'pixelboost_crm_base_url';
+const STORAGE_KEY_CRM_TOKEN = 'pixelboost_crm_secret_token';
 
 const SAMPLE_PRESETS: SamplePreset[] = [
   {
@@ -66,6 +68,22 @@ export default function App() {
     }
   });
 
+  const [crmBaseUrl, setCrmBaseUrl] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem(STORAGE_KEY_CRM_URL) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const [crmSecretToken, setCrmSecretToken] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem(STORAGE_KEY_CRM_TOKEN) || '';
+    } catch {
+      return '';
+    }
+  });
+
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [sourceAsset, setSourceAsset] = useState<ImageAsset | null>(null);
   const [upscaledResult, setUpscaledResult] = useState<UpscaledResult | null>(null);
@@ -101,9 +119,16 @@ export default function App() {
     };
   }, []);
 
-  const handleSaveSettings = (newKey: string, nextSimulateError: boolean) => {
+  const handleSaveSettings = (
+    newKey: string,
+    nextSimulateError: boolean,
+    nextCrmUrl: string,
+    nextCrmToken: string
+  ) => {
     setApiKey(newKey);
     setSimulateError(nextSimulateError);
+    setCrmBaseUrl(nextCrmUrl);
+    setCrmSecretToken(nextCrmToken);
     try {
       if (newKey) {
         window.localStorage.setItem(STORAGE_KEY_API, newKey);
@@ -114,6 +139,16 @@ export default function App() {
         STORAGE_KEY_SIMULATE_ERR,
         nextSimulateError ? 'true' : 'false'
       );
+      if (nextCrmUrl) {
+        window.localStorage.setItem(STORAGE_KEY_CRM_URL, nextCrmUrl);
+      } else {
+        window.localStorage.removeItem(STORAGE_KEY_CRM_URL);
+      }
+      if (nextCrmToken) {
+        window.localStorage.setItem(STORAGE_KEY_CRM_TOKEN, nextCrmToken);
+      } else {
+        window.localStorage.removeItem(STORAGE_KEY_CRM_TOKEN);
+      }
     } catch {
       // Ignore storage quota or private-mode errors
     }
@@ -367,7 +402,11 @@ export default function App() {
 
           {/* Active Tab Stage */}
           {activeTab === 'batch' ? (
-            <BatchWorkspace />
+            <BatchWorkspace
+              crmBaseUrl={crmBaseUrl}
+              crmSecretToken={crmSecretToken}
+              onOpenSettings={() => setIsSettingsOpen(true)}
+            />
           ) : !sourceAsset ? (
             <DropZone
               onFileSelected={handleFileSelected}
@@ -467,6 +506,8 @@ export default function App() {
         isOpen={isSettingsOpen}
         initialApiKey={apiKey}
         initialSimulateError={simulateError}
+        initialCrmBaseUrl={crmBaseUrl}
+        initialCrmSecretToken={crmSecretToken}
         onClose={() => setIsSettingsOpen(false)}
         onSave={handleSaveSettings}
       />

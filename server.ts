@@ -265,6 +265,115 @@ async function startServer(): Promise<void> {
     }
   });
 
+  app.post(
+    '/api/crm/send-evidence',
+    express.raw({
+      type: ['image/png', 'image/jpeg', 'image/jpg', 'application/octet-stream'],
+      limit: '25mb',
+    }),
+    async (req: Request, res: Response) => {
+      const rawBaseUrl = req.header('x-crm-base-url')?.trim() || '';
+      const secretToken = req.header('x-crm-secret-token')?.trim() || '';
+      const leadId = req.header('x-lead-id')?.trim() || '';
+      const rawFilename = req.header('x-filename')?.trim() || 'evidence-4k.jpg';
+      const mimeType = req.header('x-mime-type')?.trim() || 'image/jpeg';
+
+      if (!rawBaseUrl) {
+        res.status(400).json({ error: 'Missing CRM Base URL. Configure it in API Settings.' });
+        return;
+      }
+
+      if (!leadId || !/^[a-zA-Z0-9._-]+$/.test(leadId)) {
+        res.status(400).json({ error: 'Please enter a valid Lead ID (e.g., IG-5, CM-12).' });
+        return;
+      }
+
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(rawBaseUrl);
+      } catch {
+        res.status(400).json({ error: 'Invalid CRM Base URL format.' });
+        return;
+      }
+
+      if (parsedUrl.protocol !== 'https:') {
+        res.status(400).json({ error: 'CRM Base URL must start with https://' });
+        return;
+      }
+
+      const host = parsedUrl.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '0.0.0.0' ||
+        host === '::1' ||
+        host.startsWith('10.') ||
+        host.startsWith('192.168.') ||
+        host.startsWith('169.254.') ||
+        /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+      ) {
+        res.status(403).json({ error: 'Private or loopback CRM hosts are not permitted.' });
+        return;
+      }
+
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ error: 'Missing upscaled image file payload.' });
+        return;
+      }
+
+      const cleanBase = parsedUrl.origin + parsedUrl.pathname.replace(/\/+$/, '');
+      const targetUrl = `${cleanBase}/api/leads/${encodeURIComponent(leadId)}/evidence`;
+      const safeFilename = rawFilename.replace(/[^a-zA-Z0-9._-]/g, '_');
+
+      try {
+        const form = new FormData();
+        const fileBlob = new Blob([new Uint8Array(req.body)], { type: mimeType });
+        form.append('file', fileBlob, safeFilename);
+
+        const headers: Record<string, string> = {};
+        if (secretToken) {
+          headers.Authorization = `Bearer ${secretToken}`;
+        }
+
+        const upstream = await fetch(targetUrl, {
+          method: 'POST',
+          headers,
+          body: form,
+        });
+
+        const text = await upstream.text().catch(() => '');
+        let parsedJson: { error?: string; message?: string; detail?: string } | null = null;
+        try {
+          parsedJson = text ? JSON.parse(text) : null;
+        } catch {
+          parsedJson = null;
+        }
+
+        if (!upstream.ok) {
+          const msg =
+            parsedJson?.error ||
+            parsedJson?.message ||
+            parsedJson?.detail ||
+            (text && text.length < 300 ? text : '') ||
+            `CRM server returned HTTP ${upstream.status}.`;
+          res.status(upstream.status).json({ error: msg });
+          return;
+        }
+
+        res.json({
+          ok: true,
+          leadId,
+          status: upstream.status,
+          data: parsedJson ?? { raw: text },
+        });
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Unable to reach CRM server.';
+        res.status(502).json({ error: message });
+      }
+    }
+  );
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
