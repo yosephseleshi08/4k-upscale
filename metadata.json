@@ -1,0 +1,6 @@
+{
+  "name": "PixelBoost",
+  "description": "AI Image Upscaler that transforms PNG and JPG photos into crisp 4K resolution using Replicate or instant demo mode.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
