@@ -60,8 +60,12 @@ const firebaseConfig = envApiKey
     }
   : HARDCODED_FALLBACK_CONFIG;
 
+const rawEnvDbId = cleanEnv(import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID);
+const envProjectId = cleanEnv(import.meta.env.VITE_FIREBASE_PROJECT_ID);
 const firestoreDatabaseId = envApiKey
-  ? cleanEnv(import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID)
+  ? rawEnvDbId && rawEnvDbId !== '(default)' && rawEnvDbId !== envProjectId
+    ? rawEnvDbId
+    : ''
   : isAiStudioPreviewHost
   ? firebaseAppletConfig.firestoreDatabaseId || ''
   : '';
