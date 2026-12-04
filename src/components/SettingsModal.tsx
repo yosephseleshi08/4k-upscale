@@ -317,7 +317,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </section>
 
           {/* Data Backup & Sign Out */}
-          <section className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <section className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            {authStatus.storageMode === 'browser' && (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Static hosting detected — data is saved locally in this
+                browser&apos;s IndexedDB. Export a JSON backup periodically if
+                you switch browsers or devices.
+              </p>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
               onClick={() => exportVaultJsonBackup(vaultData)}
@@ -335,6 +343,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <LogOut className="w-3.5 h-3.5" />
               <span>Lock & Sign Out</span>
             </button>
+            </div>
           </section>
         </div>
       </div>

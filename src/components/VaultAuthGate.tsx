@@ -182,9 +182,11 @@ export const VaultAuthGate: React.FC<VaultAuthGateProps> = ({
         </form>
 
         <p className="mt-5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-          {authStatus.envPasscodeActive
-            ? 'Access is configured via server environment passcode. Your Diary entries use an additional client-side encryption key.'
-            : 'Your data persists privately on the server, and Diary / Journey entries have an extra client-side AES-256-GCM encryption lock.'}
+          {authStatus.storageMode === 'browser'
+            ? 'Running in browser storage mode (static hosting). Your vault data is stored locally in this browser, and Diary / Journey entries have an extra AES-256-GCM encryption lock.'
+            : authStatus.envPasscodeActive
+              ? 'Access is configured via server environment passcode. Your Diary entries use an additional client-side encryption key.'
+              : 'Your data persists privately on the server, and Diary / Journey entries have an extra client-side AES-256-GCM encryption lock.'}
         </p>
       </div>
     </div>

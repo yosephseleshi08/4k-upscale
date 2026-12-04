@@ -4,6 +4,18 @@ import type {
   VaultData,
 } from '../types/vault';
 import { decryptBytesWithDek, encryptBytesWithDek } from './diaryCrypto';
+import {
+  changeLocalVaultPassword,
+  deleteLocalEncryptedDiaryImage,
+  fetchLocalVaultData,
+  getLocalAuthStatus,
+  loadLocalDecryptedDiaryImageUrl,
+  loginLocalVault,
+  logoutLocalVault,
+  saveLocalVaultCollection,
+  setupLocalVaultPassword,
+  uploadLocalEncryptedDiaryImage,
+} from './localVaultStore';
 
 export type VaultCollectionName =
   | 'checklists'
@@ -12,6 +24,19 @@ export type VaultCollectionName =
   | 'diaryKeyMeta'
   | 'images'
   | 'thoughts';
+
+type BackendMode = 'server' | 'browser';
+let detectedMode: BackendMode | null = null;
+
+function isValidAuthStatus(value: unknown): value is AuthStatus {
+  if (!value || typeof value !== 'object') return false;
+  const obj = value as Record<string, unknown>;
+  return (
+    typeof obj.needsSetup === 'boolean' &&
+    typeof obj.authenticated === 'boolean' &&
+    typeof obj.envPasscodeActive === 'boolean'
+  );
+}
 
 async function apiRequest<T>(
   url: string,
@@ -50,55 +75,101 @@ async function apiRequest<T>(
     throw new Error(errMsg);
   }
 
+  if (parsed === null) {
+    throw new Error('Server returned an unexpected non-JSON response.');
+  }
+
   return parsed as T;
 }
 
-export function getAuthStatus(): Promise<AuthStatus> {
-  return apiRequest<AuthStatus>('/api/auth/status');
+async function detectBackendMode(): Promise<BackendMode> {
+  if (detectedMode) return detectedMode;
+  await getAuthStatus();
+  return detectedMode || 'browser';
 }
 
-export function setupVaultPassword(
+export async function getAuthStatus(): Promise<AuthStatus> {
+  try {
+    const res = await fetch('/api/auth/status', {
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      credentials: 'include',
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
+      const parsed: unknown = await res.json().catch(() => null);
+      if (isValidAuthStatus(parsed)) {
+        detectedMode = 'server';
+        return { ...parsed, storageMode: 'server' };
+      }
+    }
+  } catch {
+    // Backend API unreachable; fall back to browser-local vault storage
+  }
+
+  detectedMode = 'browser';
+  return getLocalAuthStatus();
+}
+
+export async function setupVaultPassword(
   password: string
 ): Promise<{ ok: boolean; authenticated: boolean }> {
+  if ((await detectBackendMode()) === 'browser') {
+    return setupLocalVaultPassword(password);
+  }
   return apiRequest('/api/auth/setup', {
     method: 'POST',
     body: JSON.stringify({ password }),
   });
 }
 
-export function loginVault(
+export async function loginVault(
   password: string
 ): Promise<{ ok: boolean; authenticated: boolean }> {
+  if ((await detectBackendMode()) === 'browser') {
+    return loginLocalVault(password);
+  }
   return apiRequest('/api/auth/login', {
     method: 'POST',
     body: JSON.stringify({ password }),
   });
 }
 
-export function logoutVault(): Promise<{ ok: boolean }> {
+export async function logoutVault(): Promise<{ ok: boolean }> {
+  if ((await detectBackendMode()) === 'browser') {
+    return logoutLocalVault();
+  }
   return apiRequest('/api/auth/logout', {
     method: 'POST',
   });
 }
 
-export function changeVaultPassword(
+export async function changeVaultPassword(
   currentPassword: string,
   newPassword: string
 ): Promise<{ ok: boolean }> {
+  if ((await detectBackendMode()) === 'browser') {
+    return changeLocalVaultPassword(currentPassword, newPassword);
+  }
   return apiRequest('/api/auth/change-password', {
     method: 'POST',
     body: JSON.stringify({ currentPassword, newPassword }),
   });
 }
 
-export function fetchVaultData(): Promise<VaultData> {
+export async function fetchVaultData(): Promise<VaultData> {
+  if ((await detectBackendMode()) === 'browser') {
+    return fetchLocalVaultData();
+  }
   return apiRequest<VaultData>('/api/vault/data');
 }
 
-export function saveVaultCollection<K extends VaultCollectionName>(
+export async function saveVaultCollection<K extends VaultCollectionName>(
   name: K,
   value: VaultData[K]
 ): Promise<{ ok: boolean }> {
+  if ((await detectBackendMode()) === 'browser') {
+    return saveLocalVaultCollection(name, value);
+  }
   return apiRequest(`/api/vault/collection/${name}`, {
     method: 'PUT',
     body: JSON.stringify({ value }),
@@ -160,6 +231,16 @@ export async function uploadStandardImage(file: File): Promise<{
   fileName: string;
 }> {
   const dataUrl = await fileToOptimizedDataUrl(file);
+  if ((await detectBackendMode()) === 'browser') {
+    const mimeMatch = /^data:(image\/[a-zA-Z0-9+.-]+);base64,/.exec(dataUrl);
+    return {
+      id: `img_${crypto.randomUUID().replace(/-/g, '')}`,
+      mimeType: mimeMatch ? mimeMatch[1].toLowerCase() : file.type || 'image/jpeg',
+      mediaUrl: dataUrl,
+      fileName: file.name || 'image.jpg',
+    };
+  }
+
   const res = await apiRequest<{
     ok: boolean;
     id: string;
@@ -180,7 +261,10 @@ export async function uploadStandardImage(file: File): Promise<{
   };
 }
 
-export function deleteStandardImage(id: string): Promise<{ ok: boolean }> {
+export async function deleteStandardImage(id: string): Promise<{ ok: boolean }> {
+  if ((await detectBackendMode()) === 'browser') {
+    return { ok: true };
+  }
   return apiRequest(`/api/vault/media/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   });
@@ -190,6 +274,9 @@ export async function uploadEncryptedDiaryImage(
   dek: CryptoKey,
   file: File
 ): Promise<DiaryImageRef> {
+  if ((await detectBackendMode()) === 'browser') {
+    return uploadLocalEncryptedDiaryImage(dek, file);
+  }
   const buffer = await file.arrayBuffer();
   const plainBytes = new Uint8Array(buffer);
   const { iv, cipherBase64 } = await encryptBytesWithDek(dek, plainBytes);
@@ -212,6 +299,9 @@ export async function loadDecryptedDiaryImageUrl(
   dek: CryptoKey,
   ref: DiaryImageRef
 ): Promise<string> {
+  if ((await detectBackendMode()) === 'browser') {
+    return loadLocalDecryptedDiaryImageUrl(dek, ref);
+  }
   const res = await apiRequest<{
     ok: boolean;
     id: string;
@@ -226,7 +316,12 @@ export async function loadDecryptedDiaryImageUrl(
   return URL.createObjectURL(blob);
 }
 
-export function deleteEncryptedDiaryImage(id: string): Promise<{ ok: boolean }> {
+export async function deleteEncryptedDiaryImage(
+  id: string
+): Promise<{ ok: boolean }> {
+  if ((await detectBackendMode()) === 'browser') {
+    return deleteLocalEncryptedDiaryImage(id);
+  }
   return apiRequest(`/api/vault/diary-media/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   });

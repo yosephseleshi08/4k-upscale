@@ -119,4 +119,5 @@ export interface AuthStatus {
   needsSetup: boolean;
   authenticated: boolean;
   envPasscodeActive: boolean;
+  storageMode?: 'server' | 'browser';
 }
