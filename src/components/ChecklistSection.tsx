@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Check,
@@ -6,8 +6,14 @@ import {
   Trash2,
   X,
   ListChecks,
+  FileUp,
 } from 'lucide-react';
 import type { ChecklistCollection, ChecklistTask } from '../types/vault';
+import {
+  parseMarkdownChecklist,
+  type ParsedChecklistTask,
+} from '../services/markdownImport';
+import { MarkdownImportModal } from './MarkdownImportModal';
 
 interface ChecklistSectionProps {
   checklists: ChecklistCollection[];
@@ -36,6 +42,13 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editingTaskTitle, setEditingTaskTitle] = useState('');
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importPreview, setImportPreview] = useState<{
+    fileName: string;
+    title: string;
+    tasks: ParsedChecklistTask[];
+  } | null>(null);
 
   useEffect(() => {
     if (focusedChecklistId) {
@@ -155,6 +168,46 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
     );
   };
 
+  const handleMarkdownFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const text = await file.text();
+    const parsed = parseMarkdownChecklist(text, file.name);
+    setImportPreview({
+      fileName: file.name,
+      title: parsed.suggestedTitle,
+      tasks: parsed.tasks,
+    });
+  };
+
+  const handleConfirmImport = () => {
+    if (!importPreview) return;
+    const title = importPreview.title.trim();
+    const selectedTasks = importPreview.tasks.filter((t) => t.selected);
+    if (!title || selectedTasks.length === 0) return;
+
+    const now = Date.now();
+    const created: ChecklistCollection = {
+      id: `chk_${crypto.randomUUID()}`,
+      title,
+      tasks: selectedTasks.map((t, idx) => ({
+        id: `task_${crypto.randomUUID()}`,
+        title: t.title,
+        completed: t.completed,
+        createdAt: now + idx,
+      })),
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    onSaveChecklists([created, ...checklists], true);
+    setSelectedId(created.id);
+    setImportPreview(null);
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -167,14 +220,32 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setCreatingList(true)}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>New Checklist</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".md,.markdown,text/markdown,text/plain"
+            onChange={(e) => void handleMarkdownFileChange(e)}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131720] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+          >
+            <FileUp className="w-4 h-4" />
+            <span>Import .md</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCreatingList(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>New Checklist</span>
+          </button>
+        </div>
       </div>
 
       {creatingList && (
@@ -479,6 +550,41 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
           )}
         </div>
       )}
+
+      <MarkdownImportModal
+        mode="checklist"
+        isOpen={Boolean(importPreview)}
+        fileName={importPreview?.fileName ?? ''}
+        checklistTitle={importPreview?.title ?? ''}
+        tasks={importPreview?.tasks ?? []}
+        onChangeChecklistTitle={(title) =>
+          setImportPreview((prev) => (prev ? { ...prev, title } : null))
+        }
+        onToggleTask={(taskId) =>
+          setImportPreview((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  tasks: prev.tasks.map((t) =>
+                    t.id === taskId ? { ...t, selected: !t.selected } : t
+                  ),
+                }
+              : null
+          )
+        }
+        onToggleAll={(selected) =>
+          setImportPreview((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  tasks: prev.tasks.map((t) => ({ ...t, selected })),
+                }
+              : null
+          )
+        }
+        onConfirm={handleConfirmImport}
+        onClose={() => setImportPreview(null)}
+      />
     </div>
   );
 };

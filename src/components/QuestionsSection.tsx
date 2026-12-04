@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus,
   Settings,
@@ -9,8 +9,14 @@ import {
   Check,
   X,
   HelpCircle,
+  FileUp,
 } from 'lucide-react';
 import type { QuestionItem } from '../types/vault';
+import {
+  parseMarkdownQuestions,
+  type ParsedQuestionDraft,
+} from '../services/markdownImport';
+import { MarkdownImportModal } from './MarkdownImportModal';
 
 interface QuestionsSectionProps {
   questions: QuestionItem[];
@@ -28,6 +34,12 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
   const [editingTitleText, setEditingTitleText] = useState('');
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importPreview, setImportPreview] = useState<{
+    fileName: string;
+    items: ParsedQuestionDraft[];
+  } | null>(null);
 
   useEffect(() => {
     if (!focusedQuestionId) return;
@@ -89,6 +101,42 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
     setConfirmDeleteId(null);
   };
 
+  const handleMarkdownFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const text = await file.text();
+    const parsed = parseMarkdownQuestions(text);
+    setImportPreview({
+      fileName: file.name,
+      items: parsed,
+    });
+  };
+
+  const handleConfirmImport = () => {
+    if (!importPreview) return;
+    const selectedItems = importPreview.items.filter((item) => item.selected);
+    if (selectedItems.length === 0) return;
+
+    const now = Date.now();
+    const createdQuestions: QuestionItem[] = selectedItems.map((draft, idx) => ({
+      id: `q_${crypto.randomUUID()}`,
+      title: draft.title,
+      answered: false,
+      showAnswer: true,
+      showDescription: true,
+      answer: '',
+      description: draft.description,
+      createdAt: now + idx,
+      updatedAt: now + idx,
+    }));
+
+    onSaveQuestions([...createdQuestions, ...questions], true);
+    setImportPreview(null);
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -117,6 +165,22 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
         >
           <Plus className="w-4 h-4" />
           <span>Add Question</span>
+        </button>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".md,.markdown,text/markdown,text/plain"
+          onChange={(e) => void handleMarkdownFileChange(e)}
+          className="hidden"
+        />
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-sm font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B0D12] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+        >
+          <FileUp className="w-4 h-4" />
+          <span>Import .md</span>
         </button>
       </form>
 
@@ -384,6 +448,39 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
           })}
         </div>
       )}
+
+      <MarkdownImportModal
+        mode="questions"
+        isOpen={Boolean(importPreview)}
+        fileName={importPreview?.fileName ?? ''}
+        questions={importPreview?.items ?? []}
+        onToggleQuestion={(itemId) =>
+          setImportPreview((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  items: prev.items.map((item) =>
+                    item.id === itemId
+                      ? { ...item, selected: !item.selected }
+                      : item
+                  ),
+                }
+              : null
+          )
+        }
+        onToggleAll={(selected) =>
+          setImportPreview((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  items: prev.items.map((item) => ({ ...item, selected })),
+                }
+              : null
+          )
+        }
+        onConfirm={handleConfirmImport}
+        onClose={() => setImportPreview(null)}
+      />
     </div>
   );
 };
