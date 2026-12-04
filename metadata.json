@@ -1,6 +1,6 @@
 {
-  "name": "PixelBoost",
-  "description": "AI Image Upscaler that transforms PNG and JPG photos into crisp 4K resolution using Replicate or instant demo mode.",
+  "name": "Ridge Command Center",
+  "description": "Ridge Creative Web Studio operating system: Cloud-synced Master Checklist, Swipe File, Kanban Execution Board, SOPs, Client Vault, and Templates.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

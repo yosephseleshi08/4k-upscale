@@ -5,6 +5,7 @@ import type {
   SopChecklist,
   SwipeNote,
   TemplateSnippet,
+  WorkspaceSnapshot,
 } from '../types/workspace';
 
 export const STORAGE_KEYS = {
@@ -15,8 +16,6 @@ export const STORAGE_KEYS = {
   CLIENTS: 'ridge_kb_clients_v2',
   TEMPLATES: 'ridge_kb_templates_v2',
   ACTIVE_TAB: 'ridge_kb_active_tab_v2',
-  LAST_SYNC: 'ridge_kb_last_sync_v2',
-  CRM_CONFIG: 'ridge_kb_crm_config_v1',
 } as const;
 
 export const DEFAULT_CHECKLIST: ChecklistItem[] = [
@@ -308,4 +307,23 @@ export async function compressImageFile(file: File): Promise<string> {
   ctx.drawImage(img, 0, 0, width, height);
 
   return canvas.toDataURL('image/jpeg', 0.78);
+}
+
+export function downloadJsonBackup(snapshot: WorkspaceSnapshot): void {
+  const exportData: WorkspaceSnapshot = {
+    ...snapshot,
+    exportedAt: new Date().toISOString(),
+  };
+  const blob = new Blob([JSON.stringify(exportData, null, 2)], {
+    type: 'application/json',
+  });
+  const url = URL.createObjectURL(blob);
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `ridge-command-center-backup-${dateStamp}.json`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 2000);
 }

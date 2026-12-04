@@ -3,27 +3,22 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Bookmark,
   CheckSquare,
-  Cloud,
   Download,
-  DownloadCloud,
   FileCode2,
   FolderLock,
   Kanban,
   ListChecks,
   Menu,
-  RefreshCw,
   RotateCcw,
-  Settings2,
   X,
   Zap,
 } from 'lucide-react';
 import { ChecklistTab } from './components/ChecklistTab';
 import { ClientVaultTab } from './components/ClientVaultTab';
-import { CloudSyncModal } from './components/CloudSyncModal';
 import { KanbanTab } from './components/KanbanTab';
 import { QuickCaptureModal } from './components/QuickCaptureModal';
 import { SopsTab } from './components/SopsTab';
@@ -31,20 +26,13 @@ import { SwipeFileTab } from './components/SwipeFileTab';
 import { TemplatesTab } from './components/TemplatesTab';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import {
-  downloadJsonBackup,
-  fetchWorkspaceFromCrm,
-  fetchWorkspaceFromServerApi,
-  pushWorkspaceToCrm,
-  syncWorkspaceToServerApi,
-  type CrmSyncConfig,
-} from './services/cloudSync';
-import {
   DEFAULT_CHECKLIST,
   DEFAULT_CLIENTS,
   DEFAULT_KANBAN_TASKS,
   DEFAULT_SOPS,
   DEFAULT_SWIPE_NOTES,
   DEFAULT_TEMPLATES,
+  downloadJsonBackup,
   STORAGE_KEYS,
 } from './services/storage';
 import type {
@@ -177,17 +165,6 @@ function CommandCenterApp() {
     TemplateSnippet[]
   >(STORAGE_KEYS.TEMPLATES, DEFAULT_TEMPLATES);
 
-  const [crmConfig, setCrmConfig] = useLocalStorage<CrmSyncConfig>(
-    STORAGE_KEYS.CRM_CONFIG,
-    { baseUrl: '', secretToken: '' }
-  );
-  const [lastSyncedAt, setLastSyncedAt] = useLocalStorage<number | null>(
-    STORAGE_KEYS.LAST_SYNC,
-    null
-  );
-
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [cloudModalOpen, setCloudModalOpen] = useState(false);
   const [syncMessage, setSyncMessage] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -196,10 +173,6 @@ function CommandCenterApp() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
-
-  const isCrmConfigured = Boolean(
-    crmConfig.baseUrl.trim() && crmConfig.secretToken.trim()
-  );
 
   const storageQuotaReached =
     checklistStorageErr ||
@@ -221,106 +194,12 @@ function CommandCenterApp() {
     [checklist, swipeNotes, kanbanTasks, sops, clients, templates]
   );
 
-  // On initial mount, if localStorage has no saved data yet, check local server API fallback silently
-  useEffect(() => {
-    let cancelled = false;
-    fetchWorkspaceFromServerApi()
-      .then((serverSnap) => {
-        if (cancelled || !serverSnap) return;
-        const hasLocal = window.localStorage.getItem(STORAGE_KEYS.CHECKLIST) !== null;
-        if (!hasLocal) {
-          if (serverSnap.checklist?.length) setChecklist(serverSnap.checklist);
-          if (serverSnap.swipeNotes?.length) setSwipeNotes(serverSnap.swipeNotes);
-          if (serverSnap.kanbanTasks?.length) setKanbanTasks(serverSnap.kanbanTasks);
-          if (serverSnap.sops?.length) setSops(serverSnap.sops);
-          if (serverSnap.clients?.length) setClients(serverSnap.clients);
-          if (serverSnap.templates?.length) setTemplates(serverSnap.templates);
-        }
-      })
-      .catch(() => {
-        // Silent fallback to localStorage
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [setChecklist, setSwipeNotes, setKanbanTasks, setSops, setClients, setTemplates]);
-
   const showTimedToast = useCallback((type: 'success' | 'error', text: string) => {
     setSyncMessage({ type, text });
     window.setTimeout(() => {
       setSyncMessage((cur) => (cur?.text === text ? null : cur));
     }, 5000);
   }, []);
-
-  const applySnapshot = useCallback(
-    (snap: WorkspaceSnapshot) => {
-      if (snap.checklist.length > 0) setChecklist(snap.checklist);
-      if (snap.swipeNotes.length > 0) setSwipeNotes(snap.swipeNotes);
-      if (snap.kanbanTasks.length > 0) setKanbanTasks(snap.kanbanTasks);
-      if (snap.sops.length > 0) setSops(snap.sops);
-      if (snap.clients.length > 0) setClients(snap.clients);
-      if (snap.templates.length > 0) setTemplates(snap.templates);
-    },
-    [setChecklist, setSwipeNotes, setKanbanTasks, setSops, setClients, setTemplates]
-  );
-
-  const handlePushToCrm = async (targetConfig: CrmSyncConfig): Promise<boolean> => {
-    setIsSyncing(true);
-    setCrmConfig(targetConfig);
-    try {
-      const { updatedAt } = await pushWorkspaceToCrm(targetConfig, currentSnapshot);
-      await syncWorkspaceToServerApi(currentSnapshot).catch(() => null);
-      setLastSyncedAt(updatedAt);
-      showTimedToast('success', 'Workspace synced to Cloudflare CRM.');
-      return true;
-    } catch (err) {
-      await syncWorkspaceToServerApi(currentSnapshot).catch(() => null);
-      showTimedToast(
-        'error',
-        `${
-          err instanceof Error ? err.message : 'Cloudflare sync failed.'
-        } Changes remain saved in localStorage.`
-      );
-      return false;
-    } finally {
-      setIsSyncing(false);
-    }
-  };
-
-  const handlePullFromCrm = async (targetConfig: CrmSyncConfig): Promise<boolean> => {
-    setIsSyncing(true);
-    setCrmConfig(targetConfig);
-    try {
-      const remote = await fetchWorkspaceFromCrm(targetConfig);
-      applySnapshot(remote);
-      setLastSyncedAt(Date.now());
-      showTimedToast('success', 'Loaded latest workspace data from Cloudflare CRM.');
-      return true;
-    } catch (err) {
-      showTimedToast(
-        'error',
-        `${
-          err instanceof Error ? err.message : 'Failed to load from Cloudflare CRM.'
-        } Using localStorage data.`
-      );
-      return false;
-    } finally {
-      setIsSyncing(false);
-    }
-  };
-
-  const handleHeaderCloudSyncClick = () => {
-    if (!isCrmConfigured) {
-      setCloudModalOpen(true);
-      return;
-    }
-    void handlePushToCrm(crmConfig);
-  };
-
-  const handleClearCrmConfig = () => {
-    setCrmConfig({ baseUrl: '', secretToken: '' });
-    showTimedToast('success', 'CRM Sync disconnected. Local storage remains active.');
-  };
 
   const handleDownloadBackup = () => {
     downloadJsonBackup(currentSnapshot);
@@ -701,72 +580,8 @@ function CommandCenterApp() {
         })}
       </nav>
 
-      {/* Cloudflare CRM Sync & Backup Footer */}
+      {/* Starter Templates Footer */}
       <div className="px-4 py-4 border-t border-white/[0.08] space-y-3">
-        <div className="rounded-xl border border-white/[0.08] bg-[#090B10] p-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#E2E8F0]">
-              <Cloud
-                className={`w-3.5 h-3.5 ${
-                  isCrmConfigured ? 'text-emerald-400' : 'text-indigo-400'
-                }`}
-              />
-              {isCrmConfigured ? 'CRM Sync Configured' : 'Local Fallback Active'}
-            </span>
-          </div>
-
-          {isCrmConfigured ? (
-            <div className="space-y-2">
-              <p className="text-[11px] font-mono text-[#94A0B8] truncate">
-                {crmConfig.baseUrl.replace(/^https?:\/\//i, '')}
-              </p>
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  disabled={isSyncing}
-                  onClick={() => void handlePullFromCrm(crmConfig)}
-                  className="inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-lg border border-white/10 text-[#CBD5E1] hover:text-white hover:bg-white/[0.05] disabled:opacity-50"
-                >
-                  <DownloadCloud className="w-3 h-3 text-indigo-400" />
-                  Load
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCloudModalOpen(true)}
-                  className="inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-lg border border-white/10 text-[#CBD5E1] hover:text-white hover:bg-white/[0.05]"
-                >
-                  <Settings2 className="w-3 h-3" />
-                  Setup
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <p className="text-[11px] text-[#64748B] leading-snug">
-                Connect Outreach Engine Pro API to sync across devices.
-              </p>
-              <button
-                type="button"
-                onClick={() => setCloudModalOpen(true)}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-indigo-600/20 border border-indigo-500/40 text-indigo-200 hover:bg-indigo-600/30 transition-colors"
-              >
-                <Settings2 className="w-3 h-3" />
-                Configure Cloud Sync
-              </button>
-            </div>
-          )}
-
-          {lastSyncedAt && (
-            <p className="text-[10px] font-mono text-[#64748B]">
-              Last synced{' '}
-              {new Date(lastSyncedAt).toLocaleTimeString([], {
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
-            </p>
-          )}
-        </div>
-
         {!confirmReset ? (
           <button
             type="button"
@@ -869,27 +684,6 @@ function CommandCenterApp() {
 
             <button
               type="button"
-              onClick={handleHeaderCloudSyncClick}
-              disabled={isSyncing}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-indigo-500/35 bg-indigo-600/15 hover:bg-indigo-600/25 disabled:opacity-60 text-indigo-200 transition-colors whitespace-nowrap shrink-0"
-              title={
-                isCrmConfigured
-                  ? 'Push current state to Cloudflare CRM'
-                  : 'Configure Cloudflare CRM Sync'
-              }
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              <span className="hidden sm:inline">
-                {isSyncing ? 'Syncing...' : 'Cloud Sync'}
-              </span>
-              <span className="sm:hidden">Sync</span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => setQuickCaptureOpen(true)}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             >
@@ -935,8 +729,8 @@ function CommandCenterApp() {
                 role="alert"
                 className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200"
               >
-                Browser localStorage quota reached. Use Download JSON Backup or Cloud
-                Sync to protect your data.
+                Browser localStorage quota reached. Use Download JSON Backup to
+                protect your data.
               </div>
             )}
 
@@ -1000,18 +794,6 @@ function CommandCenterApp() {
           </div>
         </main>
       </div>
-
-      {/* Cloudflare CRM Cloud Sync Modal */}
-      <CloudSyncModal
-        isOpen={cloudModalOpen}
-        config={crmConfig}
-        isBusy={isSyncing}
-        lastSyncedAt={lastSyncedAt}
-        onClose={() => setCloudModalOpen(false)}
-        onPushToCloud={handlePushToCrm}
-        onPullFromCloud={handlePullFromCrm}
-        onClearConfig={handleClearCrmConfig}
-      />
 
       {/* Global Quick Capture Modal */}
       <QuickCaptureModal
