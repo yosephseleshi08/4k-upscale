@@ -1,17 +1,49 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { formatShortDate } from '../services/storage';
 import type { ChecklistItem } from '../types/workspace';
 
 interface ChecklistTabProps {
   items: ChecklistItem[];
-  onAddItem: (title: string, description: string) => void;
+  onAddItem: (
+    title: string,
+    description: string,
+    tags: string[],
+    finalDecision: string
+  ) => void;
   onToggleItem: (id: string) => void;
-  onUpdateItem: (id: string, title: string, description: string) => void;
+  onUpdateItem: (
+    id: string,
+    title: string,
+    description: string,
+    tags: string[],
+    finalDecision: string
+  ) => void;
   onDeleteItem: (id: string) => void;
 }
 
 type ChecklistFilter = 'all' | 'open' | 'completed';
+
+const SUGGESTED_TAGS = ['Positioning', 'Pricing', 'Legal', 'Tech Stack', 'ICP'];
+
+function parseTagInput(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 10);
+}
 
 export const ChecklistTab: React.FC<ChecklistTabProps> = ({
   items,
@@ -21,16 +53,27 @@ export const ChecklistTab: React.FC<ChecklistTabProps> = ({
   onDeleteItem,
 }) => {
   const [filter, setFilter] = useState<ChecklistFilter>('all');
+  const [activeTag, setActiveTag] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isComposerOpen, setIsComposerOpen] = useState(false);
 
   const [newTitle, setNewTitle] = useState('');
   const [newDescription, setNewDescription] = useState('');
+  const [newTagsInput, setNewTagsInput] = useState('Positioning');
+  const [newDecision, setNewDecision] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editDescription, setEditDescription] = useState('');
+  const [editTagsInput, setEditTagsInput] = useState('');
+  const [editDecision, setEditDecision] = useState('');
+
+  const allTags = useMemo(() => {
+    const set = new Set<string>(SUGGESTED_TAGS);
+    items.forEach((it) => it.tags.forEach((t) => set.add(t)));
+    return Array.from(set);
+  }, [items]);
 
   const completedCount = useMemo(
     () => items.filter((item) => item.completed).length,
@@ -45,13 +88,16 @@ export const ChecklistTab: React.FC<ChecklistTabProps> = ({
     return items.filter((item) => {
       if (filter === 'open' && item.completed) return false;
       if (filter === 'completed' && !item.completed) return false;
+      if (activeTag !== 'all' && !item.tags.includes(activeTag)) return false;
       if (!q) return true;
       return (
         item.title.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q)
+        item.description.toLowerCase().includes(q) ||
+        item.finalDecision.toLowerCase().includes(q) ||
+        item.tags.some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [items, filter, searchQuery]);
+  }, [items, filter, activeTag, searchQuery]);
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,9 +106,16 @@ export const ChecklistTab: React.FC<ChecklistTabProps> = ({
       setFormError('Enter a research question or checklist title.');
       return;
     }
-    onAddItem(cleanTitle, newDescription.trim());
+    onAddItem(
+      cleanTitle,
+      newDescription.trim(),
+      parseTagInput(newTagsInput),
+      newDecision.trim()
+    );
     setNewTitle('');
     setNewDescription('');
+    setNewTagsInput('Positioning');
+    setNewDecision('');
     setFormError(null);
     setIsComposerOpen(false);
   };
@@ -71,13 +124,30 @@ export const ChecklistTab: React.FC<ChecklistTabProps> = ({
     setEditingId(item.id);
     setEditTitle(item.title);
     setEditDescription(item.description);
+    setEditTagsInput(item.tags.join(', '));
+    setEditDecision(item.finalDecision);
   };
 
   const saveEditing = (id: string) => {
     const cleanTitle = editTitle.trim();
     if (!cleanTitle) return;
-    onUpdateItem(id, cleanTitle, editDescription.trim());
+    onUpdateItem(
+      id,
+      cleanTitle,
+      editDescription.trim(),
+      parseTagInput(editTagsInput),
+      editDecision.trim()
+    );
     setEditingId(null);
+  };
+
+  const toggleSuggestedTag = (tag: string, current: string, setter: (v: string) => void) => {
+    const parsed = parseTagInput(current);
+    if (parsed.includes(tag)) {
+      setter(parsed.filter((t) => t !== tag).join(', '));
+    } else {
+      setter([...parsed, tag].join(', '));
+    }
   };
 
   return (
@@ -90,7 +160,8 @@ export const ChecklistTab: React.FC<ChecklistTabProps> = ({
               Research Gap Progress
             </h2>
             <p className="text-sm text-[#94A3B8]">
-              Track strategic founder questions and mark them completed once answered.
+              Lock in strategic founder decisions and tag gaps by Positioning, Pricing,
+              Legal, or Tech Stack.
             </p>
           </div>
 
@@ -99,9 +170,7 @@ export const ChecklistTab: React.FC<ChecklistTabProps> = ({
               {completedCount}
               <span className="text-[#64748B]">/{totalCount}</span>
             </span>
-            <span className="text-xs text-indigo-300">
-              {completionPct}% answered
-            </span>
+            <span className="text-xs text-indigo-300">{completionPct}% answered</span>
           </div>
         </div>
 
@@ -121,62 +190,97 @@ export const ChecklistTab: React.FC<ChecklistTabProps> = ({
       </div>
 
       {/* Controls Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[260px]">
-          <div className="relative flex-1 max-w-sm">
-            <Search
-              className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search research questions..."
-              aria-label="Search checklist questions"
-              className="w-full rounded-lg bg-[#10131C] border border-white/[0.08] pl-9 pr-3 py-2 text-sm text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors"
-            />
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[260px]">
+            <div className="relative flex-1 max-w-sm">
+              <Search
+                className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search questions, decisions, or tags..."
+                aria-label="Search checklist questions"
+                className="w-full rounded-lg bg-[#10131C] border border-white/[0.08] pl-9 pr-3 py-2 text-sm text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors"
+              />
+            </div>
+
+            <div
+              role="group"
+              aria-label="Filter checklist status"
+              className="inline-flex items-center p-1 rounded-lg bg-[#10131C] border border-white/[0.08]"
+            >
+              {(
+                [
+                  { id: 'all', label: `All (${items.length})` },
+                  { id: 'open', label: `Open (${totalCount - completedCount})` },
+                  { id: 'completed', label: `Completed (${completedCount})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilter(tab.id)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    filter === tab.id
+                      ? 'bg-[#1B2030] text-white'
+                      : 'text-[#94A3B8] hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div
-            role="group"
-            aria-label="Filter checklist questions"
-            className="inline-flex items-center p-1 rounded-lg bg-[#10131C] border border-white/[0.08]"
+          <button
+            type="button"
+            onClick={() => {
+              setIsComposerOpen((prev) => !prev);
+              setFormError(null);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
           >
-            {(
-              [
-                { id: 'all', label: `All (${items.length})` },
-                { id: 'open', label: `Open (${totalCount - completedCount})` },
-                { id: 'completed', label: `Completed (${completedCount})` },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setFilter(tab.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  filter === tab.id
-                    ? 'bg-[#1B2030] text-white'
-                    : 'text-[#94A3B8] hover:text-white'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            Add Question
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setIsComposerOpen((prev) => !prev);
-            setFormError(null);
-          }}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+        {/* Tag Filter Bar */}
+        <div
+          role="group"
+          aria-label="Filter by tag"
+          className="flex flex-wrap items-center gap-1.5"
         >
-          <Plus className="w-4 h-4" aria-hidden="true" />
-          Add Question
-        </button>
+          <button
+            type="button"
+            onClick={() => setActiveTag('all')}
+            className={`px-3 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+              activeTag === 'all'
+                ? 'bg-indigo-600/20 border-indigo-500/40 text-indigo-200'
+                : 'bg-[#10131C] border-white/[0.08] text-[#94A3B8] hover:text-white'
+            }`}
+          >
+            All Tags
+          </button>
+          {allTags.map((tag) => (
+            <button
+              key={tag}
+              type="button"
+              onClick={() => setActiveTag(tag === activeTag ? 'all' : tag)}
+              className={`px-3 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                activeTag === tag
+                  ? 'bg-indigo-600/20 border-indigo-500/40 text-indigo-200'
+                  : 'bg-[#10131C] border-white/[0.08] text-[#94A3B8] hover:text-white'
+              }`}
+            >
+              {tag}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Inline Add Question Form */}
@@ -223,6 +327,41 @@ export const ChecklistTab: React.FC<ChecklistTabProps> = ({
 
             <div>
               <label
+                htmlFor="new-question-tags"
+                className="block text-xs font-medium text-[#CBD5E1] mb-1.5"
+              >
+                Tags (comma-separated)
+              </label>
+              <input
+                id="new-question-tags"
+                type="text"
+                value={newTagsInput}
+                onChange={(e) => setNewTagsInput(e.target.value)}
+                placeholder="Positioning, Pricing, Legal, Tech Stack"
+                className="w-full rounded-lg bg-[#090B10] border border-white/12 px-3.5 py-2 text-sm text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-indigo-500"
+              />
+              <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                {SUGGESTED_TAGS.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() =>
+                      toggleSuggestedTag(tag, newTagsInput, setNewTagsInput)
+                    }
+                    className={`px-2 py-0.5 text-[11px] rounded border transition-colors ${
+                      parseTagInput(newTagsInput).includes(tag)
+                        ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
+                        : 'border-white/10 bg-white/[0.03] text-[#94A3B8] hover:text-white'
+                    }`}
+                  >
+                    + {tag}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label
                 htmlFor="new-question-desc"
                 className="block text-xs font-medium text-[#CBD5E1] mb-1.5"
               >
@@ -233,8 +372,25 @@ export const ChecklistTab: React.FC<ChecklistTabProps> = ({
                 rows={3}
                 value={newDescription}
                 onChange={(e) => setNewDescription(e.target.value)}
-                placeholder="Paste research notes, target answers, or gaps to resolve..."
-                className="w-full rounded-lg bg-[#090B10] border border-white/12 px-3.5 py-2.5 text-sm text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 resize-y"
+                placeholder="Paste research notes, competitor benchmarks, or context..."
+                className="w-full rounded-lg bg-[#090B10] border border-white/12 px-3.5 py-2.5 text-sm text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-indigo-500 resize-y"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="new-question-decision"
+                className="block text-xs font-medium text-emerald-300 mb-1.5"
+              >
+                Final Answer / Decision (Optional)
+              </label>
+              <textarea
+                id="new-question-decision"
+                rows={2}
+                value={newDecision}
+                onChange={(e) => setNewDecision(e.target.value)}
+                placeholder="Record the final founder decision once resolved..."
+                className="w-full rounded-lg bg-[#090B10] border border-emerald-500/25 px-3.5 py-2.5 text-sm text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-emerald-500 resize-y"
               />
             </div>
           </div>
@@ -274,18 +430,8 @@ export const ChecklistTab: React.FC<ChecklistTabProps> = ({
           <p className="text-xs text-[#94A3B8] max-w-md mx-auto">
             {items.length === 0
               ? 'Add your strategic agency questions to track blind spots and validate positioning.'
-              : 'Try clearing your search query or switching the filter above.'}
+              : 'Try clearing your search query or switching the status/tag filters above.'}
           </p>
-          {items.length === 0 && (
-            <button
-              type="button"
-              onClick={() => setIsComposerOpen(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Add First Question
-            </button>
-          )}
         </div>
       ) : (
         <div className="space-y-3">
@@ -296,24 +442,57 @@ export const ChecklistTab: React.FC<ChecklistTabProps> = ({
                 key={item.id}
                 className={`rounded-xl border p-5 transition-colors ${
                   item.completed
-                    ? 'border-indigo-500/25 bg-[#10131C]/80'
+                    ? 'border-indigo-500/25 bg-[#10131C]/90'
                     : 'border-white/[0.08] bg-[#10131C] hover:border-white/15'
                 }`}
               >
                 {isEditing ? (
                   <div className="space-y-3">
-                    <input
-                      type="text"
-                      value={editTitle}
-                      onChange={(e) => setEditTitle(e.target.value)}
-                      className="w-full rounded-lg bg-[#090B10] border border-white/15 px-3 py-2 text-sm font-medium text-[#F1F5F9] focus:outline-none focus:border-indigo-500"
-                    />
-                    <textarea
-                      rows={3}
-                      value={editDescription}
-                      onChange={(e) => setEditDescription(e.target.value)}
-                      className="w-full rounded-lg bg-[#090B10] border border-white/15 px-3 py-2 text-sm text-[#CBD5E1] focus:outline-none focus:border-indigo-500 resize-y"
-                    />
+                    <div>
+                      <label className="block text-xs text-[#94A3B8] mb-1">
+                        Question Title
+                      </label>
+                      <input
+                        type="text"
+                        value={editTitle}
+                        onChange={(e) => setEditTitle(e.target.value)}
+                        className="w-full rounded-lg bg-[#090B10] border border-white/15 px-3 py-2 text-sm font-medium text-[#F1F5F9] focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#94A3B8] mb-1">
+                        Tags (comma-separated)
+                      </label>
+                      <input
+                        type="text"
+                        value={editTagsInput}
+                        onChange={(e) => setEditTagsInput(e.target.value)}
+                        className="w-full rounded-lg bg-[#090B10] border border-white/15 px-3 py-2 text-sm text-[#CBD5E1] focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#94A3B8] mb-1">
+                        Research Notes
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={editDescription}
+                        onChange={(e) => setEditDescription(e.target.value)}
+                        className="w-full rounded-lg bg-[#090B10] border border-white/15 px-3 py-2 text-sm text-[#CBD5E1] focus:outline-none focus:border-indigo-500 resize-y"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-emerald-300 mb-1">
+                        Final Answer / Decision
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={editDecision}
+                        onChange={(e) => setEditDecision(e.target.value)}
+                        placeholder="Record the final answer or decision..."
+                        className="w-full rounded-lg bg-[#090B10] border border-emerald-500/30 px-3 py-2 text-sm text-[#F1F5F9] focus:outline-none focus:border-emerald-500 resize-y"
+                      />
+                    </div>
                     <div className="flex items-center justify-end gap-2">
                       <button
                         type="button"
@@ -333,24 +512,27 @@ export const ChecklistTab: React.FC<ChecklistTabProps> = ({
                   </div>
                 ) : (
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                    <div className="space-y-2 flex-1 min-w-0">
-                      <div className="flex items-center gap-2 text-xs text-[#64748B]">
+                    <div className="space-y-2.5 flex-1 min-w-0">
+                      {/* Unboxed Metadata Line */}
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-[#64748B]">
                         <span className={item.completed ? 'text-emerald-400' : 'text-amber-400'}>
-                          {item.completed ? 'Answered' : 'Open Gap'}
+                          {item.completed ? 'Completed' : 'Open Gap'}
                         </span>
+                        {item.tags.length > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-indigo-300/90">
+                              {item.tags.join(' · ')}
+                            </span>
+                          </>
+                        )}
                         <span aria-hidden="true">·</span>
                         <span className="font-mono">
-                          Added {formatShortDate(item.createdAt)}
+                          {formatShortDate(item.createdAt)}
                         </span>
                       </div>
 
-                      <h3
-                        className={`font-display text-base font-semibold tracking-tight ${
-                          item.completed
-                            ? 'text-[#94A3B8] line-through decoration-white/25'
-                            : 'text-[#F1F5F9]'
-                        }`}
-                      >
+                      <h3 className="font-display text-base font-semibold tracking-tight text-[#F1F5F9]">
                         {item.title}
                       </h3>
 
@@ -359,10 +541,31 @@ export const ChecklistTab: React.FC<ChecklistTabProps> = ({
                           {item.description}
                         </p>
                       )}
+
+                      {item.finalDecision ? (
+                        <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/[0.07] px-3.5 py-2.5 space-y-1">
+                          <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-300">
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>Final Answer / Decision</span>
+                          </div>
+                          <p className="text-sm text-[#E2E8F0] leading-relaxed whitespace-pre-wrap">
+                            {item.finalDecision}
+                          </p>
+                        </div>
+                      ) : (
+                        item.completed && (
+                          <button
+                            type="button"
+                            onClick={() => startEditing(item)}
+                            className="text-xs text-emerald-400/90 hover:text-emerald-300 underline underline-offset-4"
+                          >
+                            + Add Final Answer / Decision
+                          </button>
+                        )
+                      )}
                     </div>
 
                     <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 pt-1">
-                      {/* Completed Toggle Switch */}
                       <div className="flex items-center gap-2.5">
                         <span
                           id={`toggle-label-${item.id}`}

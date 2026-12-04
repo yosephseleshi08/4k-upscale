@@ -1,0 +1,144 @@
+{
+  "entities": {
+    "ChecklistItem": {
+      "title": "ChecklistItem",
+      "description": "Strategic agency research question and gap tracker card.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "tags": { "type": "array", "description": "Up to 10 positioning/category tags" },
+        "finalDecision": { "type": "string", "maxLength": 4000 },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "description", "tags", "finalDecision", "completed", "createdAt", "updatedAt"]
+    },
+    "SwipeNote": {
+      "title": "SwipeNote",
+      "description": "Marketing copy, website reference URL, and visual asset card.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "text": { "type": "string", "maxLength": 8000 },
+        "sourceUrl": { "type": "string", "maxLength": 2048 },
+        "tags": { "type": "array", "description": "Up to 10 filter tags" },
+        "imageDataUrl": { "type": "string", "maxLength": 450000 },
+        "imageName": { "type": "string", "maxLength": 256 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "text", "sourceUrl", "tags", "imageDataUrl", "imageName", "createdAt", "updatedAt"]
+    },
+    "KanbanTask": {
+      "title": "KanbanTask",
+      "description": "Agency execution task card across 4 Kanban columns.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "notes": { "type": "string", "maxLength": 4000 },
+        "column": { "type": "string", "enum": ["backlog", "in_progress", "blocked", "done"] },
+        "priority": { "type": "string", "enum": ["high", "medium", "low"] },
+        "category": { "type": "string", "enum": ["client_work", "internal_agency"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "notes", "column", "priority", "category", "createdAt", "updatedAt"]
+    },
+    "SopChecklist": {
+      "title": "SopChecklist",
+      "description": "Repeatable agency SOP with checkable step-by-step items.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 100 },
+        "steps": { "type": "array", "description": "Up to 40 checkable SOP steps" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "category", "steps", "createdAt", "updatedAt"]
+    },
+    "ClientVaultItem": {
+      "title": "ClientVaultItem",
+      "description": "Dedicated restaurant client folder storing brand assets and URLs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "restaurantName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "contactName": { "type": "string", "maxLength": 150 },
+        "status": { "type": "string", "enum": ["active", "onboarding", "launched", "paused"] },
+        "brandColors": { "type": "string", "maxLength": 200 },
+        "menuPdfUrl": { "type": "string", "maxLength": 2048 },
+        "domainNotes": { "type": "string", "maxLength": 2000 },
+        "deliveryLinks": { "type": "string", "maxLength": 2000 },
+        "liveUrl": { "type": "string", "maxLength": 2048 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "restaurantName",
+        "contactName",
+        "status",
+        "brandColors",
+        "menuPdfUrl",
+        "domainNotes",
+        "deliveryLinks",
+        "liveUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TemplateSnippet": {
+      "title": "TemplateSnippet",
+      "description": "Reusable outreach scripts, follow-up messages, and onboarding templates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "enum": ["outreach_scripts", "follow_up", "onboarding_questions", "other"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "category", "content", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/checklist/{itemId}": {
+      "schema": { "$ref": "#/entities/ChecklistItem" },
+      "description": "User-owned Master Checklist research gap items."
+    },
+    "/users/{userId}/swipe_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/SwipeNote" },
+      "description": "User-owned Swipe File inspirations and visual assets."
+    },
+    "/users/{userId}/kanban_tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/KanbanTask" },
+      "description": "User-owned Agency Kanban execution tasks."
+    },
+    "/users/{userId}/sops/{sopId}": {
+      "schema": { "$ref": "#/entities/SopChecklist" },
+      "description": "User-owned SOPs & Launch Checklists."
+    },
+    "/users/{userId}/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/ClientVaultItem" },
+      "description": "User-owned Client Vault restaurant folders."
+    },
+    "/users/{userId}/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/TemplateSnippet" },
+      "description": "User-owned Templates Library snippets."
+    }
+  }
+}
