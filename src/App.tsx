@@ -1,132 +1,99 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
-import React, { useCallback, useMemo, useState } from 'react';
+import React, {
+  Component,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { ErrorInfo, ReactNode } from 'react';
 import {
-  Bookmark,
+  BookOpen,
   CheckSquare,
-  Download,
-  FileCode2,
-  FolderLock,
-  Kanban,
-  ListChecks,
+  HelpCircle,
+  Image as ImageIcon,
+  Lightbulb,
+  Lock,
   Menu,
-  RotateCcw,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  Settings,
+  Sun,
   X,
-  Zap,
 } from 'lucide-react';
-import { ChecklistTab } from './components/ChecklistTab';
-import { ClientVaultTab } from './components/ClientVaultTab';
-import { KanbanTab } from './components/KanbanTab';
-import { QuickCaptureModal } from './components/QuickCaptureModal';
-import { SopsTab } from './components/SopsTab';
-import { SwipeFileTab } from './components/SwipeFileTab';
-import { TemplatesTab } from './components/TemplatesTab';
-import { useLocalStorage } from './hooks/useLocalStorage';
-import {
-  DEFAULT_CHECKLIST,
-  DEFAULT_CLIENTS,
-  DEFAULT_KANBAN_TASKS,
-  DEFAULT_SOPS,
-  DEFAULT_SWIPE_NOTES,
-  DEFAULT_TEMPLATES,
-  downloadJsonBackup,
-  STORAGE_KEYS,
-} from './services/storage';
 import type {
-  ChecklistItem,
-  ClientVaultItem,
-  KanbanCategory,
-  KanbanColumnId,
-  KanbanPriority,
-  KanbanTask,
-  SopChecklist,
-  SopStep,
-  SwipeNote,
-  TemplateCategory,
-  TemplateSnippet,
-  WorkspaceSnapshot,
-  WorkspaceTab,
-} from './types/workspace';
+  AuthStatus,
+  ChecklistCollection,
+  DecryptedDiaryEntry,
+  DecryptedDiaryPayload,
+  DiaryEntryRecord,
+  DiaryKeyMetadata,
+  QuestionItem,
+  ThemeMode,
+  ThoughtItem,
+  VaultData,
+  VaultImageItem,
+  VaultSection,
+} from './types/vault';
+import { useLocalStorage } from './hooks/useLocalStorage';
+import { decryptJsonWithDek } from './services/diaryCrypto';
+import {
+  fetchVaultData,
+  formatDiaryDateLabel,
+  getAuthStatus,
+  logoutVault,
+  saveVaultCollection,
+} from './services/vaultApi';
+import { VaultAuthGate } from './components/VaultAuthGate';
+import { SettingsModal } from './components/SettingsModal';
+import { ChecklistSection } from './components/ChecklistSection';
+import { QuestionsSection } from './components/QuestionsSection';
+import { DiarySection } from './components/DiarySection';
+import { ImagesSection } from './components/ImagesSection';
+import { ThoughtsSection } from './components/ThoughtsSection';
 
-const TAB_META: Record<
-  WorkspaceTab,
-  {
-    label: string;
-    subtitle: string;
-    breadcrumb: string;
-  }
-> = {
-  checklist: {
-    label: 'The Master Checklist',
-    subtitle:
-      'Gap Tracker · Deep-research questions, category tags & locked founder decisions',
-    breadcrumb: 'Master Checklist',
-  },
-  swipe: {
-    label: 'The Swipe File',
-    subtitle:
-      'Ideas & Assets · Reference URLs, filterable design tags & web screenshots',
-    breadcrumb: 'Swipe File',
-  },
-  kanban: {
-    label: 'The Agency Kanban',
-    subtitle:
-      'Execution Board · Client & agency sprints across Backlog, Active, Blocked & Done',
-    breadcrumb: 'Agency Kanban',
-  },
-  sops: {
-    label: 'SOPs & Launch Checklists',
-    subtitle:
-      'Repeatable Playbooks · Step-by-step checklists for Mockups, Onboarding & QA',
-    breadcrumb: 'SOPs & Checklists',
-  },
-  clients: {
-    label: 'Client Vault',
-    subtitle:
-      'Restaurant Folders · Menu PDFs, brand colors, domain notes, delivery links & live URLs',
-    breadcrumb: 'Client Vault',
-  },
-  templates: {
-    label: 'Templates Library',
-    subtitle:
-      'Outreach & Scripts · Cold DMs, follow-up snippets & onboarding questions ready to copy',
-    breadcrumb: 'Templates Library',
-  },
-};
+interface ErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
 
-class WorkspaceErrorBoundary extends React.Component<
-  { children: React.ReactNode },
-  { errorMessage: string | null }
+class VaultErrorBoundary extends Component<
+  { children: ReactNode },
+  ErrorBoundaryState
 > {
-  constructor(props: { children: React.ReactNode }) {
+  constructor(props: { children: ReactNode }) {
     super(props);
-    this.state = { errorMessage: null };
+    this.state = { hasError: false, message: '' };
   }
 
-  static getDerivedStateFromError(error: Error) {
-    return { errorMessage: error?.message || 'Unexpected workspace error.' };
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return {
+      hasError: true,
+      message: error.message || 'An unexpected rendering error occurred.',
+    };
   }
 
-  render() {
-    if (this.state.errorMessage) {
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error('My Vault ErrorBoundary:', error, info);
+  }
+
+  render(): ReactNode {
+    if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#090B10] text-[#F1F5F9] flex items-center justify-center p-6">
-          <div className="max-w-md w-full rounded-xl border border-red-500/30 bg-[#10131C] p-6 space-y-4">
-            <h1 className="font-display text-lg font-semibold text-white">
-              Workspace recovery needed
-            </h1>
-            <p className="text-xs text-[#94A3B8] leading-relaxed break-words">
-              {this.state.errorMessage}
+        <div className="min-h-screen flex items-center justify-center p-6 bg-[#F8FAFC] dark:bg-[#0B0D12] text-slate-900 dark:text-slate-100">
+          <div className="max-w-md w-full rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <h1 className="text-lg font-semibold">Something went wrong</h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              {this.state.message}
             </p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white"
+              className="px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900"
             >
-              Reload Command Center
+              Reload Vault
             </button>
           </div>
         </div>
@@ -136,685 +103,791 @@ class WorkspaceErrorBoundary extends React.Component<
   }
 }
 
-function CommandCenterApp() {
-  const [activeTab, setActiveTab] = useLocalStorage<WorkspaceTab>(
-    STORAGE_KEYS.ACTIVE_TAB,
-    'checklist'
-  );
-  const [checklist, setChecklist, checklistStorageErr] = useLocalStorage<ChecklistItem[]>(
-    STORAGE_KEYS.CHECKLIST,
-    DEFAULT_CHECKLIST
-  );
-  const [swipeNotes, setSwipeNotes, swipeStorageErr] = useLocalStorage<SwipeNote[]>(
-    STORAGE_KEYS.SWIPE_FILE,
-    DEFAULT_SWIPE_NOTES
-  );
-  const [kanbanTasks, setKanbanTasks, kanbanStorageErr] = useLocalStorage<KanbanTask[]>(
-    STORAGE_KEYS.KANBAN,
-    DEFAULT_KANBAN_TASKS
-  );
-  const [sops, setSops, sopsStorageErr] = useLocalStorage<SopChecklist[]>(
-    STORAGE_KEYS.SOPS,
-    DEFAULT_SOPS
-  );
-  const [clients, setClients, clientsStorageErr] = useLocalStorage<ClientVaultItem[]>(
-    STORAGE_KEYS.CLIENTS,
-    DEFAULT_CLIENTS
-  );
-  const [templates, setTemplates, templatesStorageErr] = useLocalStorage<
-    TemplateSnippet[]
-  >(STORAGE_KEYS.TEMPLATES, DEFAULT_TEMPLATES);
+const EMPTY_VAULT_DATA: VaultData = {
+  checklists: [],
+  questions: [],
+  diaryEntries: [],
+  diaryKeyMeta: null,
+  images: [],
+  thoughts: [],
+};
 
-  const [syncMessage, setSyncMessage] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
+const NAV_ITEMS: Array<{
+  id: VaultSection;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'checklist', label: 'Checklist', icon: CheckSquare },
+  { id: 'questions', label: 'Questions', icon: HelpCircle },
+  { id: 'diary', label: 'Diary / Journey', icon: BookOpen },
+  { id: 'images', label: 'Images', icon: ImageIcon },
+  { id: 'thoughts', label: 'Thoughts', icon: Lightbulb },
+];
 
+interface SearchHit {
+  id: string;
+  section: VaultSection;
+  sectionLabel: string;
+  title: string;
+  snippet: string;
+  targetId: string;
+}
+
+function AppContent() {
+  const [theme, setTheme] = useLocalStorage<ThemeMode>('my-vault-theme', 'light');
+  const [sidebarCollapsed, setSidebarCollapsed] = useLocalStorage<boolean>(
+    'my-vault-sidebar-collapsed',
+    false
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
-  const [confirmReset, setConfirmReset] = useState(false);
 
-  const storageQuotaReached =
-    checklistStorageErr ||
-    swipeStorageErr ||
-    kanbanStorageErr ||
-    sopsStorageErr ||
-    clientsStorageErr ||
-    templatesStorageErr;
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [vaultData, setVaultData] = useState<VaultData>(EMPTY_VAULT_DATA);
+  const [loadingData, setLoadingData] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
-  const currentSnapshot = useMemo<WorkspaceSnapshot>(
-    () => ({
-      checklist,
-      swipeNotes,
-      kanbanTasks,
-      sops,
-      clients,
-      templates,
-    }),
-    [checklist, swipeNotes, kanbanTasks, sops, clients, templates]
+  const [activeSection, setActiveSection] = useState<VaultSection>('checklist');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // In-memory only Diary DEK & decrypted cache for Global Search
+  const [diaryDek, setDiaryDek] = useState<CryptoKey | null>(null);
+  const [decryptedDiaryCache, setDecryptedDiaryCache] = useState<
+    DecryptedDiaryEntry[]
+  >([]);
+  const [unlockDiaryTrigger, setUnlockDiaryTrigger] = useState(0);
+
+  // Global search & focus state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
+
+  const [focusedChecklistId, setFocusedChecklistId] = useState<string | null>(
+    null
+  );
+  const [focusedQuestionId, setFocusedQuestionId] = useState<string | null>(
+    null
+  );
+  const [focusedDiaryDate, setFocusedDiaryDate] = useState<string | null>(null);
+  const [focusedImageId, setFocusedImageId] = useState<string | null>(null);
+  const [focusedThoughtId, setFocusedThoughtId] = useState<string | null>(
+    null
   );
 
-  const showTimedToast = useCallback((type: 'success' | 'error', text: string) => {
-    setSyncMessage({ type, text });
-    window.setTimeout(() => {
-      setSyncMessage((cur) => (cur?.text === text ? null : cur));
-    }, 5000);
+  // Debounced collection save timers
+  const checklistTimerRef = useRef<number | null>(null);
+  const questionTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, [setTheme]);
+
+  const loadAuthenticatedVault = useCallback(async () => {
+    setLoadingData(true);
+    setBootError(null);
+    try {
+      const data = await fetchVaultData();
+      setVaultData(data);
+    } catch (err) {
+      setBootError(
+        err instanceof Error ? err.message : 'Failed to load vault data.'
+      );
+    } finally {
+      setLoadingData(false);
+    }
   }, []);
 
-  const handleDownloadBackup = () => {
-    downloadJsonBackup(currentSnapshot);
-    showTimedToast('success', 'JSON backup downloaded.');
-  };
+  const refreshAuthAndVault = useCallback(async () => {
+    setBootError(null);
+    try {
+      const status = await getAuthStatus();
+      setAuthStatus(status);
+      if (status.authenticated) {
+        await loadAuthenticatedVault();
+      }
+    } catch (err) {
+      setBootError(
+        err instanceof Error ? err.message : 'Could not connect to vault server.'
+      );
+    }
+  }, [loadAuthenticatedVault]);
 
-  // Checklist handlers
-  const handleAddChecklistItem = (
-    title: string,
-    description: string,
-    tags: string[],
-    finalDecision: string
-  ) => {
-    const newItem: ChecklistItem = {
-      id: `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      title,
-      description,
-      tags,
-      finalDecision,
-      completed: false,
-      createdAt: Date.now(),
+  useEffect(() => {
+    void refreshAuthAndVault();
+  }, [refreshAuthAndVault]);
+
+  // Decrypt diary entries in memory only while unlocked so Global Search includes them
+  useEffect(() => {
+    if (!diaryDek || vaultData.diaryEntries.length === 0) {
+      setDecryptedDiaryCache([]);
+      return;
+    }
+
+    let cancelled = false;
+    Promise.all(
+      vaultData.diaryEntries.map(async (rec) => {
+        try {
+          const payload = await decryptJsonWithDek<DecryptedDiaryPayload>(
+            diaryDek,
+            rec.encryptedPayload
+          );
+          return {
+            id: rec.id,
+            date: rec.date,
+            colorIndex: rec.colorIndex,
+            title: payload.title || '',
+            content: payload.content || '',
+            images: Array.isArray(payload.images) ? payload.images : [],
+            createdAt: rec.createdAt,
+            updatedAt: rec.updatedAt,
+          } satisfies DecryptedDiaryEntry;
+        } catch {
+          return null;
+        }
+      })
+    ).then((items) => {
+      if (!cancelled) {
+        setDecryptedDiaryCache(
+          items.filter((x): x is DecryptedDiaryEntry => x !== null)
+        );
+      }
+    });
+
+    return () => {
+      cancelled = true;
     };
-    setChecklist((prev) => [newItem, ...prev]);
-  };
+  }, [diaryDek, vaultData.diaryEntries]);
 
-  const handleToggleChecklistItem = (id: string) => {
-    setChecklist((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, completed: !item.completed } : item
-      )
-    );
-  };
-
-  const handleUpdateChecklistItem = (
-    id: string,
-    title: string,
-    description: string,
-    tags: string[],
-    finalDecision: string
-  ) => {
-    setChecklist((prev) =>
-      prev.map((item) =>
-        item.id === id
-          ? { ...item, title, description, tags, finalDecision }
-          : item
-      )
-    );
-  };
-
-  const handleDeleteChecklistItem = (id: string) => {
-    setChecklist((prev) => prev.filter((item) => item.id !== id));
-  };
-
-  // Swipe File handlers
-  const handleAddSwipeNote = (
-    text: string,
-    sourceUrl: string,
-    tags: string[],
-    imageDataUrl?: string,
-    imageName?: string
-  ) => {
-    const newNote: SwipeNote = {
-      id: `swp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      text,
-      sourceUrl,
-      tags,
-      imageDataUrl,
-      imageName,
-      createdAt: Date.now(),
+  // Close search dropdown on outside click
+  useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        searchBoxRef.current &&
+        !searchBoxRef.current.contains(e.target as Node)
+      ) {
+        setSearchFocused(false);
+      }
     };
-    setSwipeNotes((prev) => [newNote, ...prev]);
-  };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, []);
 
-  const handleUpdateSwipeNote = (
-    id: string,
-    text: string,
-    sourceUrl: string,
-    tags: string[],
-    imageDataUrl?: string,
-    imageName?: string
-  ) => {
-    setSwipeNotes((prev) =>
-      prev.map((note) =>
-        note.id === id
-          ? { ...note, text, sourceUrl, tags, imageDataUrl, imageName }
-          : note
-      )
-    );
-  };
-
-  const handleDeleteSwipeNote = (id: string) => {
-    setSwipeNotes((prev) => prev.filter((note) => note.id !== id));
-  };
-
-  // Kanban handlers
-  const handleAddKanbanTask = (
-    title: string,
-    notes: string,
-    column: KanbanColumnId,
-    priority: KanbanPriority,
-    category: KanbanCategory
-  ) => {
-    const newTask: KanbanTask = {
-      id: `tsk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      title,
-      notes: notes || undefined,
-      column,
-      priority,
-      category,
-      createdAt: Date.now(),
-    };
-    setKanbanTasks((prev) => [newTask, ...prev]);
-  };
-
-  const handleUpdateKanbanTask = (
-    id: string,
-    title: string,
-    notes: string,
-    column: KanbanColumnId,
-    priority: KanbanPriority,
-    category: KanbanCategory
-  ) => {
-    setKanbanTasks((prev) =>
-      prev.map((task) =>
-        task.id === id
-          ? { ...task, title, notes: notes || undefined, column, priority, category }
-          : task
-      )
-    );
-  };
-
-  const handleMoveKanbanTask = (id: string, targetColumn: KanbanColumnId) => {
-    setKanbanTasks((prev) =>
-      prev.map((task) =>
-        task.id === id ? { ...task, column: targetColumn } : task
-      )
-    );
-  };
-
-  const handleDeleteKanbanTask = (id: string) => {
-    setKanbanTasks((prev) => prev.filter((task) => task.id !== id));
-  };
-
-  // SOPs handlers
-  const handleAddSop = (title: string, category: string, steps: SopStep[]) => {
-    const newSop: SopChecklist = {
-      id: `sop-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      title,
-      category,
-      steps,
-      createdAt: Date.now(),
-    };
-    setSops((prev) => [newSop, ...prev]);
-  };
-
-  const handleUpdateSop = (updatedSop: SopChecklist) => {
-    setSops((prev) => prev.map((s) => (s.id === updatedSop.id ? updatedSop : s)));
-  };
-
-  const handleToggleSopStep = (sopId: string, stepId: string) => {
-    setSops((prev) =>
-      prev.map((sop) =>
-        sop.id === sopId
-          ? {
-              ...sop,
-              steps: sop.steps.map((st) =>
-                st.id === stepId ? { ...st, done: !st.done } : st
-              ),
-            }
-          : sop
-      )
-    );
-  };
-
-  const handleResetSopSteps = (sopId: string) => {
-    setSops((prev) =>
-      prev.map((sop) =>
-        sop.id === sopId
-          ? {
-              ...sop,
-              steps: sop.steps.map((st) => ({ ...st, done: false })),
-            }
-          : sop
-      )
-    );
-  };
-
-  const handleDeleteSop = (sopId: string) => {
-    setSops((prev) => prev.filter((s) => s.id !== sopId));
-  };
-
-  // Client Vault handlers
-  const handleAddClient = (data: Omit<ClientVaultItem, 'id' | 'createdAt'>) => {
-    const newClient: ClientVaultItem = {
-      id: `cli-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      ...data,
-      createdAt: Date.now(),
-    };
-    setClients((prev) => [newClient, ...prev]);
-  };
-
-  const handleUpdateClient = (updatedClient: ClientVaultItem) => {
-    setClients((prev) =>
-      prev.map((c) => (c.id === updatedClient.id ? updatedClient : c))
-    );
-  };
-
-  const handleDeleteClient = (id: string) => {
-    setClients((prev) => prev.filter((c) => c.id !== id));
-  };
-
-  // Templates handlers
-  const handleAddTemplate = (
-    title: string,
-    category: TemplateCategory,
-    content: string
-  ) => {
-    const newTpl: TemplateSnippet = {
-      id: `tpl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      title,
-      category,
-      content,
-      createdAt: Date.now(),
-    };
-    setTemplates((prev) => [newTpl, ...prev]);
-  };
-
-  const handleUpdateTemplate = (updatedTpl: TemplateSnippet) => {
-    setTemplates((prev) =>
-      prev.map((t) => (t.id === updatedTpl.id ? updatedTpl : t))
-    );
-  };
-
-  const handleDeleteTemplate = (id: string) => {
-    setTemplates((prev) => prev.filter((t) => t.id !== id));
-  };
-
-  const handleResetDemoData = () => {
-    setChecklist(DEFAULT_CHECKLIST);
-    setSwipeNotes(DEFAULT_SWIPE_NOTES);
-    setKanbanTasks(DEFAULT_KANBAN_TASKS);
-    setSops(DEFAULT_SOPS);
-    setClients(DEFAULT_CLIENTS);
-    setTemplates(DEFAULT_TEMPLATES);
-    setConfirmReset(false);
-    showTimedToast('success', 'Starter studio data restored.');
-  };
-
-  const completedChecklistCount = checklist.filter((i) => i.completed).length;
-  const openTasksCount = kanbanTasks.filter((t) => t.column !== 'done').length;
-
-  const navItems: Array<{
-    id: WorkspaceTab;
-    label: string;
-    sublabel: string;
-    metric: string;
-    icon: React.ComponentType<{ className?: string }>;
-  }> = [
-    {
-      id: 'checklist',
-      label: 'Master Checklist',
-      sublabel: 'Gap Tracker',
-      metric: `${completedChecklistCount}/${checklist.length}`,
-      icon: CheckSquare,
+  const persistCollection = useCallback(
+    async <
+      K extends
+        | 'checklists'
+        | 'questions'
+        | 'diaryEntries'
+        | 'diaryKeyMeta'
+        | 'images'
+        | 'thoughts',
+    >(
+      key: K,
+      value: VaultData[K]
+    ) => {
+      try {
+        setSaveError(null);
+        await saveVaultCollection(key, value);
+      } catch (err) {
+        setSaveError(
+          err instanceof Error ? err.message : 'Failed to save changes.'
+        );
+      }
     },
-    {
-      id: 'swipe',
-      label: 'Swipe File',
-      sublabel: 'Ideas & Assets',
-      metric: `${swipeNotes.length}`,
-      icon: Bookmark,
-    },
-    {
-      id: 'kanban',
-      label: 'Agency Kanban',
-      sublabel: 'Execution Board',
-      metric: `${openTasksCount}`,
-      icon: Kanban,
-    },
-    {
-      id: 'sops',
-      label: 'SOPs & Checklists',
-      sublabel: 'Repeatable Playbooks',
-      metric: `${sops.length}`,
-      icon: ListChecks,
-    },
-    {
-      id: 'clients',
-      label: 'Client Vault',
-      sublabel: 'Restaurant Folders',
-      metric: `${clients.length}`,
-      icon: FolderLock,
-    },
-    {
-      id: 'templates',
-      label: 'Templates Library',
-      sublabel: 'Scripts & Snippets',
-      metric: `${templates.length}`,
-      icon: FileCode2,
-    },
-  ];
+    []
+  );
 
-  const currentMeta = TAB_META[activeTab];
+  const handleSaveChecklists = useCallback(
+    (next: ChecklistCollection[], immediate = true) => {
+      setVaultData((prev) => ({ ...prev, checklists: next }));
+      if (checklistTimerRef.current) {
+        window.clearTimeout(checklistTimerRef.current);
+      }
+      if (immediate) {
+        void persistCollection('checklists', next);
+      } else {
+        checklistTimerRef.current = window.setTimeout(() => {
+          void persistCollection('checklists', next);
+        }, 350);
+      }
+    },
+    [persistCollection]
+  );
 
-  const renderSidebarContent = () => (
-    <div className="flex flex-col h-full bg-[#0D1017] border-r border-white/[0.08]">
-      {/* Studio Brand Zone */}
-      <div className="px-6 py-5 border-b border-white/[0.08]">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <span className="font-display text-base font-bold tracking-tight text-white block whitespace-nowrap">
-              Ridge Command Center
-            </span>
-            <span className="text-xs text-[#7D89A3] block mt-0.5">
-              Ridge Creative Web Studio
-            </span>
-          </div>
+  const handleSaveQuestions = useCallback(
+    (next: QuestionItem[], immediate = true) => {
+      setVaultData((prev) => ({ ...prev, questions: next }));
+      if (questionTimerRef.current) {
+        window.clearTimeout(questionTimerRef.current);
+      }
+      if (immediate) {
+        void persistCollection('questions', next);
+      } else {
+        questionTimerRef.current = window.setTimeout(() => {
+          void persistCollection('questions', next);
+        }, 350);
+      }
+    },
+    [persistCollection]
+  );
 
+  const handleSaveDiaryEntries = useCallback(
+    async (next: DiaryEntryRecord[]) => {
+      setVaultData((prev) => ({ ...prev, diaryEntries: next }));
+      await persistCollection('diaryEntries', next);
+    },
+    [persistCollection]
+  );
+
+  const handleSaveDiaryKeyMeta = useCallback(
+    async (meta: DiaryKeyMetadata) => {
+      setVaultData((prev) => ({ ...prev, diaryKeyMeta: meta }));
+      await persistCollection('diaryKeyMeta', meta);
+    },
+    [persistCollection]
+  );
+
+  const handleSaveImages = useCallback(
+    async (next: VaultImageItem[]) => {
+      setVaultData((prev) => ({ ...prev, images: next }));
+      await persistCollection('images', next);
+    },
+    [persistCollection]
+  );
+
+  const handleSaveThoughts = useCallback(
+    async (next: ThoughtItem[]) => {
+      setVaultData((prev) => ({ ...prev, thoughts: next }));
+      await persistCollection('thoughts', next);
+    },
+    [persistCollection]
+  );
+
+  const handleLogout = useCallback(async () => {
+    await logoutVault().catch(() => undefined);
+    setDiaryDek(null);
+    setDecryptedDiaryCache([]);
+    setVaultData(EMPTY_VAULT_DATA);
+    setSettingsOpen(false);
+    const status = await getAuthStatus();
+    setAuthStatus(status);
+  }, []);
+
+  const handleLockDiary = useCallback(() => {
+    setDiaryDek(null);
+    setDecryptedDiaryCache([]);
+  }, []);
+
+  const searchResults = useMemo<SearchHit[]>(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+
+    const hits: SearchHit[] = [];
+
+    for (const list of vaultData.checklists) {
+      const matchingTask = list.tasks.find((t) =>
+        t.title.toLowerCase().includes(q)
+      );
+      if (list.title.toLowerCase().includes(q) || matchingTask) {
+        hits.push({
+          id: `chk-${list.id}`,
+          section: 'checklist',
+          sectionLabel: 'Checklist',
+          title: list.title,
+          snippet: matchingTask
+            ? `Task: ${matchingTask.title}`
+            : `${list.tasks.length} tasks`,
+          targetId: list.id,
+        });
+      }
+    }
+
+    for (const item of vaultData.questions) {
+      const inTitle = item.title.toLowerCase().includes(q);
+      const inAns = item.answer.toLowerCase().includes(q);
+      const inDesc = item.description.toLowerCase().includes(q);
+      if (inTitle || inAns || inDesc) {
+        hits.push({
+          id: `q-${item.id}`,
+          section: 'questions',
+          sectionLabel: 'Questions',
+          title: item.title,
+          snippet: inAns
+            ? item.answer
+            : inDesc
+              ? item.description
+              : item.answered
+                ? 'Answered'
+                : 'Unanswered',
+          targetId: item.id,
+        });
+      }
+    }
+
+    if (diaryDek) {
+      for (const entry of decryptedDiaryCache) {
+        const inTitle = entry.title.toLowerCase().includes(q);
+        const inBody = entry.content.toLowerCase().includes(q);
+        const inDate = entry.date.toLowerCase().includes(q);
+        if (inTitle || inBody || inDate) {
+          hits.push({
+            id: `diary-${entry.id}`,
+            section: 'diary',
+            sectionLabel: 'Diary / Journey',
+            title: entry.title || formatDiaryDateLabel(entry.date).full,
+            snippet: entry.content || formatDiaryDateLabel(entry.date).full,
+            targetId: entry.date,
+          });
+        }
+      }
+    } else {
+      for (const entry of vaultData.diaryEntries) {
+        if (entry.date.toLowerCase().includes(q)) {
+          hits.push({
+            id: `diary-date-${entry.id}`,
+            section: 'diary',
+            sectionLabel: 'Diary / Journey',
+            title: formatDiaryDateLabel(entry.date).full,
+            snippet: 'Locked entry date match',
+            targetId: entry.date,
+          });
+        }
+      }
+    }
+
+    for (const img of vaultData.images) {
+      if (
+        img.description.toLowerCase().includes(q) ||
+        img.fileName.toLowerCase().includes(q)
+      ) {
+        hits.push({
+          id: `img-${img.id}`,
+          section: 'images',
+          sectionLabel: 'Images',
+          title: img.description || img.fileName,
+          snippet: img.fileName,
+          targetId: img.id,
+        });
+      }
+    }
+
+    for (const thought of vaultData.thoughts) {
+      if (
+        thought.title.toLowerCase().includes(q) ||
+        thought.content.toLowerCase().includes(q)
+      ) {
+        hits.push({
+          id: `th-${thought.id}`,
+          section: 'thoughts',
+          sectionLabel: 'Thoughts',
+          title: thought.title || 'Untitled Thought',
+          snippet: thought.content,
+          targetId: thought.id,
+        });
+      }
+    }
+
+    return hits.slice(0, 20);
+  }, [searchQuery, vaultData, diaryDek, decryptedDiaryCache]);
+
+  const handleSelectSearchHit = (hit: SearchHit) => {
+    setSearchFocused(false);
+    setActiveSection(hit.section);
+
+    if (hit.section === 'checklist') {
+      setFocusedChecklistId(hit.targetId);
+    } else if (hit.section === 'questions') {
+      setFocusedQuestionId(hit.targetId);
+    } else if (hit.section === 'diary') {
+      setFocusedDiaryDate(hit.targetId);
+    } else if (hit.section === 'images') {
+      setFocusedImageId(hit.targetId);
+    } else if (hit.section === 'thoughts') {
+      setFocusedThoughtId(hit.targetId);
+    }
+  };
+
+  if (bootError && !authStatus) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6 bg-[#F8FAFC] dark:bg-[#0B0D12] text-slate-900 dark:text-slate-100">
+        <div className="max-w-md w-full rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+          <h1 className="text-lg font-semibold">Unable to reach My Vault</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            {bootError}
+          </p>
           <button
             type="button"
-            onClick={() => setMobileMenuOpen(false)}
-            className="lg:hidden p-1.5 rounded-lg text-[#94A0B8] hover:text-white hover:bg-white/[0.06]"
-            aria-label="Close navigation menu"
+            onClick={() => void refreshAuthAndVault()}
+            className="px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900"
           >
-            <X className="w-4 h-4" />
+            Retry
           </button>
         </div>
       </div>
+    );
+  }
 
-      {/* Primary Sidebar Navigation */}
-      <nav
-        aria-label="Workspace sections"
-        className="flex-1 overflow-y-auto px-3 py-4 space-y-1"
-      >
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const isActive = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                setActiveTab(item.id);
-                setMobileMenuOpen(false);
-              }}
-              aria-current={isActive ? 'page' : undefined}
-              className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
-                isActive
-                  ? 'bg-gradient-to-r from-indigo-600/20 to-blue-600/10 text-white border border-indigo-500/35'
-                  : 'text-[#94A0B8] hover:text-white hover:bg-white/[0.04] border border-transparent'
-              }`}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <Icon
-                  className={`w-4 h-4 shrink-0 ${
-                    isActive ? 'text-indigo-400' : 'text-[#64748B]'
-                  }`}
-                />
-                <div className="min-w-0">
-                  <span className="block text-sm font-medium truncate">
-                    {item.label}
-                  </span>
-                  <span className="block text-[11px] text-[#64748B] truncate">
-                    {item.sublabel}
-                  </span>
+  if (!authStatus) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] dark:bg-[#0B0D12] text-sm text-slate-500 dark:text-slate-400">
+        Opening My Vault...
+      </div>
+    );
+  }
+
+  if (!authStatus.authenticated) {
+    return (
+      <VaultAuthGate
+        authStatus={authStatus}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onAuthenticated={refreshAuthAndVault}
+      />
+    );
+  }
+
+  const sidebarContent = (isMobileDrawer: boolean) => {
+    const collapsed = !isMobileDrawer && sidebarCollapsed;
+    return (
+      <div className="flex flex-col h-full justify-between py-4 px-3">
+        <div className="space-y-6">
+          <div
+            className={`flex items-center ${
+              collapsed ? 'justify-center' : 'justify-between px-2'
+            }`}
+          >
+            {!collapsed && (
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-7 h-7 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 flex items-center justify-center shrink-0">
+                  <Lock className="w-3.5 h-3.5" />
                 </div>
+                <span className="text-base font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
+                  My Vault
+                </span>
               </div>
+            )}
 
-              <span
-                className={`text-xs font-mono shrink-0 ${
-                  isActive ? 'text-indigo-300' : 'text-[#64748B]'
-                }`}
+            {isMobileDrawer ? (
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close navigation menu"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
-                {item.metric}
-              </span>
-            </button>
-          );
-        })}
-      </nav>
+                <X className="w-4 h-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed((c) => !c)}
+                aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                {collapsed ? (
+                  <PanelLeftOpen className="w-4 h-4" />
+                ) : (
+                  <PanelLeftClose className="w-4 h-4" />
+                )}
+              </button>
+            )}
+          </div>
 
-      {/* Starter Templates Footer */}
-      <div className="px-4 py-4 border-t border-white/[0.08] space-y-3">
-        {!confirmReset ? (
+          <nav aria-label="Primary sections" className="space-y-1">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={collapsed ? item.label : undefined}
+                  onClick={() => {
+                    setActiveSection(item.id);
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                    collapsed ? 'justify-center' : ''
+                  } ${
+                    active
+                      ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  {!collapsed && (
+                    <span className="truncate">{item.label}</span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="space-y-1 pt-4 border-t border-slate-200 dark:border-slate-800">
           <button
             type="button"
-            onClick={() => setConfirmReset(true)}
-            className="inline-flex items-center gap-1.5 text-xs text-[#64748B] hover:text-[#CBD5E1] transition-colors px-1"
+            title={collapsed ? 'Toggle theme' : undefined}
+            onClick={toggleTheme}
+            className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors ${
+              collapsed ? 'justify-center' : ''
+            }`}
           >
-            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-            Restore starter templates
+            {theme === 'dark' ? (
+              <Sun className="w-4 h-4 shrink-0" />
+            ) : (
+              <Moon className="w-4 h-4 shrink-0" />
+            )}
+            {!collapsed && (
+              <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
+            )}
           </button>
-        ) : (
-          <div className="rounded-lg border border-white/10 bg-[#090B10] p-2.5 space-y-2">
-            <p className="text-[11px] text-[#CBD5E1]">
-              Reset all modules to starter examples?
-            </p>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleResetDemoData}
-                className="px-2.5 py-1 text-[11px] font-medium rounded bg-indigo-600 hover:bg-indigo-500 text-white"
-              >
-                Confirm
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmReset(false)}
-                className="px-2.5 py-1 text-[11px] font-medium rounded bg-white/[0.06] hover:bg-white/[0.1] text-[#94A0B8]"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
+
+          <button
+            type="button"
+            title={collapsed ? 'Settings' : undefined}
+            onClick={() => {
+              setSettingsOpen(true);
+              setMobileMenuOpen(false);
+            }}
+            className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors ${
+              collapsed ? 'justify-center' : ''
+            }`}
+          >
+            <Settings className="w-4 h-4 shrink-0" />
+            {!collapsed && <span>Settings</span>}
+          </button>
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
-    <div className="min-h-screen bg-[#090B10] text-[#F1F5F9] flex">
-      {/* Desktop Fixed Sidebar */}
-      <aside className="hidden lg:block w-[272px] shrink-0 sticky top-0 h-screen">
-        {renderSidebarContent()}
+    <div className="min-h-screen flex bg-[#F8FAFC] dark:bg-[#0B0D12] text-slate-900 dark:text-slate-100">
+      {/* Desktop Fixed Collapsible Left Sidebar */}
+      <aside
+        className={`hidden md:flex flex-col shrink-0 sticky top-0 h-screen bg-white dark:bg-[#131720] border-r border-slate-200 dark:border-slate-800 transition-all duration-200 ${
+          sidebarCollapsed ? 'w-[72px]' : 'w-60'
+        }`}
+      >
+        {sidebarContent(false)}
       </aside>
 
-      {/* Mobile Drawer Sidebar */}
+      {/* Mobile Navigation Drawer */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 z-50 lg:hidden flex"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Sidebar navigation"
+          className="fixed inset-0 z-50 md:hidden flex"
+          onClick={() => setMobileMenuOpen(false)}
         >
-          <div
-            className="fixed inset-0 bg-black/70 backdrop-blur-sm"
-            onClick={() => setMobileMenuOpen(false)}
-          />
-          <div className="relative w-72 max-w-[85vw] h-full z-10">
-            {renderSidebarContent()}
-          </div>
+          <div className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs" />
+          <aside
+            className="relative w-64 max-w-[80vw] h-full bg-white dark:bg-[#131720] border-r border-slate-200 dark:border-slate-800 shadow-xl z-10"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {sidebarContent(true)}
+          </aside>
         </div>
       )}
 
-      {/* Main Content Area */}
+      {/* Main Content Shell */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Contextual Header */}
-        <header className="sticky top-0 z-20 h-16 bg-[#090B10]/90 backdrop-blur-md border-b border-white/[0.08] px-4 sm:px-6 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Top Bar with Mobile Menu Trigger & Global Search */}
+        <header className="sticky top-0 z-30 bg-[#F8FAFC]/90 dark:bg-[#0B0D12]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 px-4 sm:px-6 lg:px-8 py-3">
+          <div className="max-w-5xl mx-auto flex items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-1 rounded-lg text-[#94A0B8] hover:text-white hover:bg-white/[0.06]"
               aria-label="Open navigation menu"
+              className="md:hidden p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131720] text-slate-600 dark:text-slate-300"
             >
-              <Menu className="w-5 h-5" />
+              <Menu className="w-4 h-4" />
             </button>
 
-            <div className="flex items-center gap-2 text-sm min-w-0 truncate">
-              <span className="hidden sm:inline text-[#64748B] whitespace-nowrap">
-                Ridge Command Center
-              </span>
-              <span className="hidden sm:inline text-[#475569]" aria-hidden="true">
-                /
-              </span>
-              <span className="font-medium text-[#F1F5F9] truncate">
-                {currentMeta.breadcrumb}
-              </span>
+            {/* Global Search */}
+            <div ref={searchBoxRef} className="relative flex-1 max-w-xl">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onFocus={() => setSearchFocused(true)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setSearchFocused(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setSearchFocused(false);
+                    }
+                  }}
+                  placeholder="Search checklists, questions, diary, images, thoughts..."
+                  className="w-full pl-10 pr-9 py-2 rounded-lg text-sm bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {searchFocused && searchQuery.trim().length > 0 && (
+                <div className="absolute left-0 right-0 mt-2 rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 shadow-xl max-h-[70vh] overflow-y-auto z-40 divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {!diaryDek && vaultData.diaryEntries.length > 0 && (
+                    <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-[#0B0D12]/80 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+                      <span>
+                        Diary is locked — unlock to search encrypted diary text.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchFocused(false);
+                          setActiveSection('diary');
+                          setUnlockDiaryTrigger((n) => n + 1);
+                        }}
+                        className="font-medium text-slate-900 dark:text-slate-100 underline underline-offset-2 shrink-0"
+                      >
+                        Unlock Diary
+                      </button>
+                    </div>
+                  )}
+
+                  {searchResults.length === 0 ? (
+                    <div className="px-4 py-6 text-center text-sm text-slate-500 dark:text-slate-400">
+                      No matching items found.
+                    </div>
+                  ) : (
+                    searchResults.map((hit) => (
+                      <button
+                        key={hit.id}
+                        type="button"
+                        onClick={() => handleSelectSearchHit(hit)}
+                        className="w-full text-left px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors space-y-0.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                            {hit.title}
+                          </span>
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 shrink-0">
+                            {hit.sectionLabel}
+                          </span>
+                        </div>
+                        {hit.snippet && (
+                          <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-1">
+                            {hit.snippet}
+                          </p>
+                        )}
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleDownloadBackup}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-white/10 bg-[#10131C] hover:border-white/25 text-[#CBD5E1] hover:text-white transition-colors whitespace-nowrap shrink-0"
-              title="Download full JSON backup of all modules"
-            >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden md:inline">Download JSON Backup</span>
-              <span className="md:hidden">JSON</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setQuickCaptureOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
-            >
-              <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>+ Quick Capture</span>
-            </button>
           </div>
         </header>
 
-        {/* Main Workspace Canvas */}
-        <main className="flex-1 px-5 py-7 md:px-10 md:py-9">
-          <div className="max-w-[1220px] mx-auto space-y-7">
-            <div className="space-y-1.5 border-b border-white/[0.08] pb-6">
-              <h1 className="font-display text-2xl md:text-3xl font-semibold tracking-tight text-[#F1F5F9] [text-wrap:balance]">
-                {currentMeta.label}
-              </h1>
-              <p className="text-sm text-[#94A3B8]">{currentMeta.subtitle}</p>
-            </div>
-
-            {syncMessage && (
-              <div
-                role="status"
-                className={`rounded-xl border px-4 py-3 text-xs flex items-center justify-between gap-3 ${
-                  syncMessage.type === 'error'
-                    ? 'border-red-500/35 bg-red-500/10 text-red-200'
-                    : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
-                }`}
-              >
-                <span>{syncMessage.text}</span>
+        {/* Main Section Content */}
+        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+          <div className="max-w-5xl mx-auto space-y-4">
+            {saveError && (
+              <div className="px-4 py-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs font-medium text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
+                <span>{saveError}</span>
                 <button
                   type="button"
-                  onClick={() => setSyncMessage(null)}
-                  className="text-current opacity-70 hover:opacity-100"
-                  aria-label="Dismiss notification"
+                  onClick={() => setSaveError(null)}
+                  className="underline"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  Dismiss
                 </button>
               </div>
             )}
 
-            {storageQuotaReached && (
-              <div
-                role="alert"
-                className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200"
-              >
-                Browser localStorage quota reached. Use Download JSON Backup to
-                protect your data.
+            {loadingData ? (
+              <div className="py-16 text-center text-sm text-slate-500 dark:text-slate-400">
+                Loading your vault...
               </div>
-            )}
+            ) : (
+              <>
+                {activeSection === 'checklist' && (
+                  <ChecklistSection
+                    checklists={vaultData.checklists}
+                    onSaveChecklists={handleSaveChecklists}
+                    focusedChecklistId={focusedChecklistId}
+                  />
+                )}
 
-            {activeTab === 'checklist' && (
-              <ChecklistTab
-                items={checklist}
-                onAddItem={handleAddChecklistItem}
-                onToggleItem={handleToggleChecklistItem}
-                onUpdateItem={handleUpdateChecklistItem}
-                onDeleteItem={handleDeleteChecklistItem}
-              />
-            )}
+                {activeSection === 'questions' && (
+                  <QuestionsSection
+                    questions={vaultData.questions}
+                    onSaveQuestions={handleSaveQuestions}
+                    focusedQuestionId={focusedQuestionId}
+                  />
+                )}
 
-            {activeTab === 'swipe' && (
-              <SwipeFileTab
-                notes={swipeNotes}
-                onAddNote={handleAddSwipeNote}
-                onUpdateNote={handleUpdateSwipeNote}
-                onDeleteNote={handleDeleteSwipeNote}
-              />
-            )}
+                {activeSection === 'diary' && (
+                  <DiarySection
+                    diaryEntries={vaultData.diaryEntries}
+                    diaryKeyMeta={vaultData.diaryKeyMeta}
+                    dek={diaryDek}
+                    onUnlockSuccess={(unlockedDek, updatedMeta) => {
+                      setDiaryDek(unlockedDek);
+                      if (updatedMeta) {
+                        setVaultData((prev) => ({
+                          ...prev,
+                          diaryKeyMeta: updatedMeta,
+                        }));
+                      }
+                    }}
+                    onLockDiary={handleLockDiary}
+                    onSaveEntries={handleSaveDiaryEntries}
+                    onSaveKeyMeta={handleSaveDiaryKeyMeta}
+                    focusedDate={focusedDiaryDate}
+                    requestUnlockTrigger={unlockDiaryTrigger}
+                  />
+                )}
 
-            {activeTab === 'kanban' && (
-              <KanbanTab
-                tasks={kanbanTasks}
-                onAddTask={handleAddKanbanTask}
-                onUpdateTask={handleUpdateKanbanTask}
-                onMoveTask={handleMoveKanbanTask}
-                onDeleteTask={handleDeleteKanbanTask}
-              />
-            )}
+                {activeSection === 'images' && (
+                  <ImagesSection
+                    images={vaultData.images}
+                    onSaveImages={handleSaveImages}
+                    focusedImageId={focusedImageId}
+                  />
+                )}
 
-            {activeTab === 'sops' && (
-              <SopsTab
-                sops={sops}
-                onAddSop={handleAddSop}
-                onUpdateSop={handleUpdateSop}
-                onToggleStep={handleToggleSopStep}
-                onResetSteps={handleResetSopSteps}
-                onDeleteSop={handleDeleteSop}
-              />
-            )}
-
-            {activeTab === 'clients' && (
-              <ClientVaultTab
-                clients={clients}
-                onAddClient={handleAddClient}
-                onUpdateClient={handleUpdateClient}
-                onDeleteClient={handleDeleteClient}
-              />
-            )}
-
-            {activeTab === 'templates' && (
-              <TemplatesTab
-                templates={templates}
-                onAddTemplate={handleAddTemplate}
-                onUpdateTemplate={handleUpdateTemplate}
-                onDeleteTemplate={handleDeleteTemplate}
-              />
+                {activeSection === 'thoughts' && (
+                  <ThoughtsSection
+                    thoughts={vaultData.thoughts}
+                    onSaveThoughts={handleSaveThoughts}
+                    focusedThoughtId={focusedThoughtId}
+                  />
+                )}
+              </>
             )}
           </div>
         </main>
       </div>
 
-      {/* Global Quick Capture Modal */}
-      <QuickCaptureModal
-        isOpen={quickCaptureOpen}
-        onClose={() => setQuickCaptureOpen(false)}
-        onCaptureSwipe={(text, sourceUrl, tags) => {
-          handleAddSwipeNote(text, sourceUrl, tags);
-          showTimedToast('success', 'Saved to Swipe File.');
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        authStatus={authStatus}
+        vaultData={vaultData}
+        diaryUnlocked={Boolean(diaryDek)}
+        onLockDiary={handleLockDiary}
+        onUpdateDiaryKeyMeta={(meta, dek) => {
+          setVaultData((prev) => ({ ...prev, diaryKeyMeta: meta }));
+          setDiaryDek(dek);
         }}
-        onCaptureKanban={(title, notes, priority, category) => {
-          handleAddKanbanTask(title, notes, 'backlog', priority, category);
-          showTimedToast('success', 'Added task to Kanban Backlog.');
-        }}
-        onCaptureChecklist={(title, description, tags) => {
-          handleAddChecklistItem(title, description, tags, '');
-          showTimedToast('success', 'Added question to Master Checklist.');
-        }}
-        onCaptureTemplate={(title, content) => {
-          handleAddTemplate(title, 'other', content);
-          showTimedToast('success', 'Saved snippet to Templates Library.');
-        }}
+        onLogout={handleLogout}
       />
     </div>
   );
@@ -822,8 +895,8 @@ function CommandCenterApp() {
 
 export default function App() {
   return (
-    <WorkspaceErrorBoundary>
-      <CommandCenterApp />
-    </WorkspaceErrorBoundary>
+    <VaultErrorBoundary>
+      <AppContent />
+    </VaultErrorBoundary>
   );
 }
