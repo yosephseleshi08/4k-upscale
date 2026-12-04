@@ -1,6 +1,12 @@
-import { initializeApp, type FirebaseApp } from 'firebase/app';
+import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { GoogleAuthProvider, getAuth, type Auth } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  type Firestore,
+} from 'firebase/firestore';
 import firebaseAppletConfig from '../../firebase-applet-config.json';
 
 function cleanEnv(value: unknown): string {
@@ -10,11 +16,13 @@ function cleanEnv(value: unknown): string {
 
 const envApiKey = cleanEnv(import.meta.env.VITE_FIREBASE_API_KEY);
 
+const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
 const isAiStudioPreviewHost =
-  typeof window !== 'undefined' &&
-  (window.location.hostname.endsWith('.run.app') ||
-    window.location.hostname === 'localhost' ||
-    window.location.hostname === '127.0.0.1');
+  hostname === 'localhost' ||
+  hostname === '127.0.0.1' ||
+  hostname.endsWith('.run.app') ||
+  hostname.endsWith('.usercontent.goog') ||
+  hostname.endsWith('.googleusercontent.com');
 
 const HARDCODED_FALLBACK_CONFIG = {
   apiKey: 'AIzaSyC0dKmFEwhsIIiL9RuLV9zUb1F0tMhnRs',
@@ -61,13 +69,26 @@ const firestoreDatabaseId = envApiKey
 console.log('Firebase Config Status: API Key present: ' + !!firebaseConfig.apiKey);
 
 const app: FirebaseApp | null = firebaseConfig.apiKey
-  ? initializeApp(firebaseConfig)
+  ? getApps().length > 0
+    ? getApp()
+    : initializeApp(firebaseConfig)
   : null;
 
+function createFirestoreInstance(firebaseApp: FirebaseApp, databaseId: string): Firestore {
+  const dbId = databaseId || undefined;
+  try {
+    return initializeFirestore(
+      firebaseApp,
+      { experimentalAutoDetectLongPolling: true },
+      dbId
+    );
+  } catch {
+    return dbId ? getFirestore(firebaseApp, dbId) : getFirestore(firebaseApp);
+  }
+}
+
 export const db: Firestore = app
-  ? firestoreDatabaseId
-    ? getFirestore(app, firestoreDatabaseId)
-    : getFirestore(app)
+  ? createFirestoreInstance(app, firestoreDatabaseId)
   : (null as unknown as Firestore);
 
 export const auth: Auth = app
@@ -130,11 +151,22 @@ export function handleFirestoreError(
 
 async function testConnection(): Promise<void> {
   if (!db) return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      try {
+        await getDocFromServer(doc(db, 'test', 'connection'));
+      } catch (retryError) {
+        if (
+          retryError instanceof Error &&
+          retryError.message.includes('the client is offline')
+        ) {
+          console.error('Please check your Firebase configuration.');
+        }
+      }
     }
   }
 }
