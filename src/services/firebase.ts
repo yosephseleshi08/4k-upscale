@@ -1,21 +1,47 @@
-import { initializeApp } from 'firebase/app';
-import { GoogleAuthProvider, getAuth } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { initializeApp, type FirebaseApp } from 'firebase/app';
+import { GoogleAuthProvider, getAuth, type Auth } from 'firebase/auth';
+import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
 import firebaseAppletConfig from '../../firebase-applet-config.json';
 
-const hasEnvFirebaseConfig = Boolean(import.meta.env.VITE_FIREBASE_API_KEY);
+function cleanEnv(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/^["']|["']$/g, '');
+}
 
-const firebaseConfig = hasEnvFirebaseConfig
+const envApiKey = cleanEnv(import.meta.env.VITE_FIREBASE_API_KEY);
+
+const isAiStudioPreviewHost =
+  typeof window !== 'undefined' &&
+  (window.location.hostname.endsWith('.run.app') ||
+    window.location.hostname === 'localhost' ||
+    window.location.hostname === '127.0.0.1');
+
+const HARDCODED_FALLBACK_CONFIG = {
+  apiKey: 'AIzaSyC0dKmFEwhsIIiL9RuLV9zUb1F0tMhnRs',
+  authDomain: 'ridge-command-center.firebaseapp.com',
+  projectId: 'ridge-command-center',
+  storageBucket: 'ridge-command-center.firebasestorage.app',
+  messagingSenderId: '238205778796',
+  appId: '1:238205778796:web:12a44c217669b1c4539149',
+  measurementId: 'G-QE5N391H8F',
+};
+
+if (!envApiKey && !isAiStudioPreviewHost) {
+  console.error('MISSING FIREBASE ENV VARS');
+}
+
+const firebaseConfig = envApiKey
   ? {
-      apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-      authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-      projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-      storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-      messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-      appId: import.meta.env.VITE_FIREBASE_APP_ID,
-      measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
+      apiKey: envApiKey,
+      authDomain: cleanEnv(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN),
+      projectId: cleanEnv(import.meta.env.VITE_FIREBASE_PROJECT_ID),
+      storageBucket: cleanEnv(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET),
+      messagingSenderId: cleanEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID),
+      appId: cleanEnv(import.meta.env.VITE_FIREBASE_APP_ID),
+      measurementId: cleanEnv(import.meta.env.VITE_FIREBASE_MEASUREMENT_ID) || undefined,
     }
-  : {
+  : isAiStudioPreviewHost && firebaseAppletConfig?.apiKey
+  ? {
       apiKey: firebaseAppletConfig.apiKey,
       authDomain: firebaseAppletConfig.authDomain,
       projectId: firebaseAppletConfig.projectId,
@@ -23,18 +49,31 @@ const firebaseConfig = hasEnvFirebaseConfig
       messagingSenderId: firebaseAppletConfig.messagingSenderId,
       appId: firebaseAppletConfig.appId,
       measurementId: firebaseAppletConfig.measurementId || undefined,
-    };
+    }
+  : HARDCODED_FALLBACK_CONFIG;
 
-const firestoreDatabaseId = hasEnvFirebaseConfig
-  ? import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID || undefined
-  : firebaseAppletConfig.firestoreDatabaseId || undefined;
+const firestoreDatabaseId = envApiKey
+  ? cleanEnv(import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID)
+  : isAiStudioPreviewHost
+  ? firebaseAppletConfig.firestoreDatabaseId || ''
+  : '';
 
-const app = initializeApp(firebaseConfig);
+console.log('Firebase Config Status: API Key present: ' + !!firebaseConfig.apiKey);
 
-export const db = firestoreDatabaseId
-  ? getFirestore(app, firestoreDatabaseId)
-  : getFirestore(app);
-export const auth = getAuth(app);
+const app: FirebaseApp | null = firebaseConfig.apiKey
+  ? initializeApp(firebaseConfig)
+  : null;
+
+export const db: Firestore = app
+  ? firestoreDatabaseId
+    ? getFirestore(app, firestoreDatabaseId)
+    : getFirestore(app)
+  : (null as unknown as Firestore);
+
+export const auth: Auth = app
+  ? getAuth(app)
+  : (null as unknown as Auth);
+
 export const googleProvider = new GoogleAuthProvider();
 
 export enum OperationType {
@@ -71,13 +110,13 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: auth?.currentUser?.uid,
+      email: auth?.currentUser?.email,
+      emailVerified: auth?.currentUser?.emailVerified,
+      isAnonymous: auth?.currentUser?.isAnonymous,
+      tenantId: auth?.currentUser?.tenantId,
       providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
+        auth?.currentUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
           email: provider.email,
         })) || [],
@@ -90,6 +129,7 @@ export function handleFirestoreError(
 }
 
 async function testConnection(): Promise<void> {
+  if (!db) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {

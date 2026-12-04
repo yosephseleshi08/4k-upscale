@@ -224,6 +224,10 @@ function CommandCenterApp() {
 
   // Firebase Auth listener
   useEffect(() => {
+    if (!auth) {
+      setAuthReady(true);
+      return;
+    }
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
@@ -327,6 +331,10 @@ function CommandCenterApp() {
   );
 
   const handleCloudSignIn = async () => {
+    if (!auth) {
+      showTimedToast('error', 'Firebase is not configured (missing API key).');
+      return;
+    }
     try {
       await signInWithPopup(auth, googleProvider);
       showTimedToast('success', 'Google Cloud account connected.');
@@ -339,6 +347,7 @@ function CommandCenterApp() {
   };
 
   const handleCloudSignOut = async () => {
+    if (!auth) return;
     try {
       await signOut(auth);
       showTimedToast('success', 'Signed out of Cloud Sync. Local mode active.');
