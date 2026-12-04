@@ -5,30 +5,25 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  type User,
-} from 'firebase/auth';
-import {
   Bookmark,
   CheckSquare,
   Cloud,
   Download,
+  DownloadCloud,
   FileCode2,
   FolderLock,
   Kanban,
   ListChecks,
-  LogIn,
-  LogOut,
   Menu,
   RefreshCw,
   RotateCcw,
+  Settings2,
   X,
   Zap,
 } from 'lucide-react';
 import { ChecklistTab } from './components/ChecklistTab';
 import { ClientVaultTab } from './components/ClientVaultTab';
+import { CloudSyncModal } from './components/CloudSyncModal';
 import { KanbanTab } from './components/KanbanTab';
 import { QuickCaptureModal } from './components/QuickCaptureModal';
 import { SopsTab } from './components/SopsTab';
@@ -36,16 +31,13 @@ import { SwipeFileTab } from './components/SwipeFileTab';
 import { TemplatesTab } from './components/TemplatesTab';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import {
-  deleteSingleCloudItem,
   downloadJsonBackup,
+  fetchWorkspaceFromCrm,
   fetchWorkspaceFromServerApi,
-  subscribeToCloudWorkspace,
-  syncWorkspaceToFirestore,
+  pushWorkspaceToCrm,
   syncWorkspaceToServerApi,
-  upsertSingleCloudItem,
-  type CloudCollectionName,
+  type CrmSyncConfig,
 } from './services/cloudSync';
-import { auth, googleProvider } from './services/firebase';
 import {
   DEFAULT_CHECKLIST,
   DEFAULT_CLIENTS,
@@ -185,14 +177,17 @@ function CommandCenterApp() {
     TemplateSnippet[]
   >(STORAGE_KEYS.TEMPLATES, DEFAULT_TEMPLATES);
 
+  const [crmConfig, setCrmConfig] = useLocalStorage<CrmSyncConfig>(
+    STORAGE_KEYS.CRM_CONFIG,
+    { baseUrl: '', secretToken: '' }
+  );
   const [lastSyncedAt, setLastSyncedAt] = useLocalStorage<number | null>(
     STORAGE_KEYS.LAST_SYNC,
     null
   );
 
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [cloudModalOpen, setCloudModalOpen] = useState(false);
   const [syncMessage, setSyncMessage] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -201,6 +196,10 @@ function CommandCenterApp() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+
+  const isCrmConfigured = Boolean(
+    crmConfig.baseUrl.trim() && crmConfig.secretToken.trim()
+  );
 
   const storageQuotaReached =
     checklistStorageErr ||
@@ -222,50 +221,8 @@ function CommandCenterApp() {
     [checklist, swipeNotes, kanbanTasks, sops, clients, templates]
   );
 
-  // Firebase Auth listener
+  // On initial mount, if localStorage has no saved data yet, check local server API fallback silently
   useEffect(() => {
-    if (!auth) {
-      setAuthReady(true);
-      return;
-    }
-    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      setAuthReady(true);
-    });
-    return unsub;
-  }, []);
-
-  // Live Cloud Firestore subscription when authenticated
-  useEffect(() => {
-    if (!user?.uid) return;
-    const unsub = subscribeToCloudWorkspace(user.uid, {
-      onChecklist: (rows) => setChecklist(rows),
-      onSwipeNotes: (rows) => setSwipeNotes(rows),
-      onKanbanTasks: (rows) => setKanbanTasks(rows),
-      onSops: (rows) => setSops(rows),
-      onClients: (rows) => setClients(rows),
-      onTemplates: (rows) => setTemplates(rows),
-      onError: (msg) => {
-        setSyncMessage({
-          type: 'error',
-          text: `Cloud listener issue: ${msg}`,
-        });
-      },
-    });
-    return unsub;
-  }, [
-    user?.uid,
-    setChecklist,
-    setSwipeNotes,
-    setKanbanTasks,
-    setSops,
-    setClients,
-    setTemplates,
-  ]);
-
-  // On startup if server API has persisted snapshot and user hasn't synced yet, probe silently
-  useEffect(() => {
-    if (!authReady || user) return;
     let cancelled = false;
     fetchWorkspaceFromServerApi()
       .then((serverSnap) => {
@@ -286,108 +243,83 @@ function CommandCenterApp() {
     return () => {
       cancelled = true;
     };
-  }, [
-    authReady,
-    user,
-    setChecklist,
-    setSwipeNotes,
-    setKanbanTasks,
-    setSops,
-    setClients,
-    setTemplates,
-  ]);
+  }, [setChecklist, setSwipeNotes, setKanbanTasks, setSops, setClients, setTemplates]);
 
   const showTimedToast = useCallback((type: 'success' | 'error', text: string) => {
     setSyncMessage({ type, text });
     window.setTimeout(() => {
       setSyncMessage((cur) => (cur?.text === text ? null : cur));
-    }, 4500);
+    }, 5000);
   }, []);
 
-  const persistSingleChange = useCallback(
-    (col: CloudCollectionName, item: Record<string, unknown>, isNew: boolean) => {
-      if (!user?.uid) return;
-      upsertSingleCloudItem(user.uid, col, item, isNew).catch((err) => {
-        showTimedToast(
-          'error',
-          err instanceof Error ? err.message : 'Cloud write failed.'
-        );
-      });
+  const applySnapshot = useCallback(
+    (snap: WorkspaceSnapshot) => {
+      if (snap.checklist.length > 0) setChecklist(snap.checklist);
+      if (snap.swipeNotes.length > 0) setSwipeNotes(snap.swipeNotes);
+      if (snap.kanbanTasks.length > 0) setKanbanTasks(snap.kanbanTasks);
+      if (snap.sops.length > 0) setSops(snap.sops);
+      if (snap.clients.length > 0) setClients(snap.clients);
+      if (snap.templates.length > 0) setTemplates(snap.templates);
     },
-    [user?.uid, showTimedToast]
+    [setChecklist, setSwipeNotes, setKanbanTasks, setSops, setClients, setTemplates]
   );
 
-  const deleteSingleChange = useCallback(
-    (col: CloudCollectionName, id: string) => {
-      if (!user?.uid) return;
-      deleteSingleCloudItem(user.uid, col, id).catch((err) => {
-        showTimedToast(
-          'error',
-          err instanceof Error ? err.message : 'Cloud delete failed.'
-        );
-      });
-    },
-    [user?.uid, showTimedToast]
-  );
-
-  const handleCloudSignIn = async () => {
-    if (!auth) {
-      showTimedToast('error', 'Firebase is not configured (missing API key).');
-      return;
-    }
-    try {
-      await signInWithPopup(auth, googleProvider);
-      showTimedToast('success', 'Google Cloud account connected.');
-    } catch (err) {
-      showTimedToast(
-        'error',
-        err instanceof Error ? err.message : 'Could not complete Google sign-in.'
-      );
-    }
-  };
-
-  const handleCloudSignOut = async () => {
-    if (!auth) return;
-    try {
-      await signOut(auth);
-      showTimedToast('success', 'Signed out of Cloud Sync. Local mode active.');
-    } catch (err) {
-      showTimedToast(
-        'error',
-        err instanceof Error ? err.message : 'Sign out failed.'
-      );
-    }
-  };
-
-  const handleSyncToCloud = async () => {
+  const handlePushToCrm = async (targetConfig: CrmSyncConfig): Promise<boolean> => {
     setIsSyncing(true);
+    setCrmConfig(targetConfig);
     try {
-      const apiRes = await syncWorkspaceToServerApi(currentSnapshot);
-      if (user?.uid) {
-        const { syncedCount } = await syncWorkspaceToFirestore(
-          user.uid,
-          currentSnapshot
-        );
-        setLastSyncedAt(Date.now());
-        showTimedToast(
-          'success',
-          `Synced ${syncedCount} records to Cloud Database.`
-        );
-      } else {
-        setLastSyncedAt(apiRes.updatedAt);
-        showTimedToast(
-          'success',
-          'Saved snapshot to Studio Server API. Sign in with Google for cross-device Cloud Sync.'
-        );
-      }
+      const { updatedAt } = await pushWorkspaceToCrm(targetConfig, currentSnapshot);
+      await syncWorkspaceToServerApi(currentSnapshot).catch(() => null);
+      setLastSyncedAt(updatedAt);
+      showTimedToast('success', 'Workspace synced to Cloudflare CRM.');
+      return true;
     } catch (err) {
+      await syncWorkspaceToServerApi(currentSnapshot).catch(() => null);
       showTimedToast(
         'error',
-        err instanceof Error ? err.message : 'Cloud sync failed.'
+        `${
+          err instanceof Error ? err.message : 'Cloudflare sync failed.'
+        } Changes remain saved in localStorage.`
       );
+      return false;
     } finally {
       setIsSyncing(false);
     }
+  };
+
+  const handlePullFromCrm = async (targetConfig: CrmSyncConfig): Promise<boolean> => {
+    setIsSyncing(true);
+    setCrmConfig(targetConfig);
+    try {
+      const remote = await fetchWorkspaceFromCrm(targetConfig);
+      applySnapshot(remote);
+      setLastSyncedAt(Date.now());
+      showTimedToast('success', 'Loaded latest workspace data from Cloudflare CRM.');
+      return true;
+    } catch (err) {
+      showTimedToast(
+        'error',
+        `${
+          err instanceof Error ? err.message : 'Failed to load from Cloudflare CRM.'
+        } Using localStorage data.`
+      );
+      return false;
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleHeaderCloudSyncClick = () => {
+    if (!isCrmConfigured) {
+      setCloudModalOpen(true);
+      return;
+    }
+    void handlePushToCrm(crmConfig);
+  };
+
+  const handleClearCrmConfig = () => {
+    setCrmConfig({ baseUrl: '', secretToken: '' });
+    showTimedToast('success', 'CRM Sync disconnected. Local storage remains active.');
   };
 
   const handleDownloadBackup = () => {
@@ -412,21 +344,13 @@ function CommandCenterApp() {
       createdAt: Date.now(),
     };
     setChecklist((prev) => [newItem, ...prev]);
-    persistSingleChange('checklist', newItem as unknown as Record<string, unknown>, true);
   };
 
   const handleToggleChecklistItem = (id: string) => {
     setChecklist((prev) =>
-      prev.map((item) => {
-        if (item.id !== id) return item;
-        const updated = { ...item, completed: !item.completed };
-        persistSingleChange(
-          'checklist',
-          updated as unknown as Record<string, unknown>,
-          false
-        );
-        return updated;
-      })
+      prev.map((item) =>
+        item.id === id ? { ...item, completed: !item.completed } : item
+      )
     );
   };
 
@@ -438,22 +362,16 @@ function CommandCenterApp() {
     finalDecision: string
   ) => {
     setChecklist((prev) =>
-      prev.map((item) => {
-        if (item.id !== id) return item;
-        const updated = { ...item, title, description, tags, finalDecision };
-        persistSingleChange(
-          'checklist',
-          updated as unknown as Record<string, unknown>,
-          false
-        );
-        return updated;
-      })
+      prev.map((item) =>
+        item.id === id
+          ? { ...item, title, description, tags, finalDecision }
+          : item
+      )
     );
   };
 
   const handleDeleteChecklistItem = (id: string) => {
     setChecklist((prev) => prev.filter((item) => item.id !== id));
-    deleteSingleChange('checklist', id);
   };
 
   // Swipe File handlers
@@ -474,11 +392,6 @@ function CommandCenterApp() {
       createdAt: Date.now(),
     };
     setSwipeNotes((prev) => [newNote, ...prev]);
-    persistSingleChange(
-      'swipe_notes',
-      newNote as unknown as Record<string, unknown>,
-      true
-    );
   };
 
   const handleUpdateSwipeNote = (
@@ -490,29 +403,16 @@ function CommandCenterApp() {
     imageName?: string
   ) => {
     setSwipeNotes((prev) =>
-      prev.map((note) => {
-        if (note.id !== id) return note;
-        const updated: SwipeNote = {
-          ...note,
-          text,
-          sourceUrl,
-          tags,
-          imageDataUrl,
-          imageName,
-        };
-        persistSingleChange(
-          'swipe_notes',
-          updated as unknown as Record<string, unknown>,
-          false
-        );
-        return updated;
-      })
+      prev.map((note) =>
+        note.id === id
+          ? { ...note, text, sourceUrl, tags, imageDataUrl, imageName }
+          : note
+      )
     );
   };
 
   const handleDeleteSwipeNote = (id: string) => {
     setSwipeNotes((prev) => prev.filter((note) => note.id !== id));
-    deleteSingleChange('swipe_notes', id);
   };
 
   // Kanban handlers
@@ -533,11 +433,6 @@ function CommandCenterApp() {
       createdAt: Date.now(),
     };
     setKanbanTasks((prev) => [newTask, ...prev]);
-    persistSingleChange(
-      'kanban_tasks',
-      newTask as unknown as Record<string, unknown>,
-      true
-    );
   };
 
   const handleUpdateKanbanTask = (
@@ -549,44 +444,24 @@ function CommandCenterApp() {
     category: KanbanCategory
   ) => {
     setKanbanTasks((prev) =>
-      prev.map((task) => {
-        if (task.id !== id) return task;
-        const updated: KanbanTask = {
-          ...task,
-          title,
-          notes: notes || undefined,
-          column,
-          priority,
-          category,
-        };
-        persistSingleChange(
-          'kanban_tasks',
-          updated as unknown as Record<string, unknown>,
-          false
-        );
-        return updated;
-      })
+      prev.map((task) =>
+        task.id === id
+          ? { ...task, title, notes: notes || undefined, column, priority, category }
+          : task
+      )
     );
   };
 
   const handleMoveKanbanTask = (id: string, targetColumn: KanbanColumnId) => {
     setKanbanTasks((prev) =>
-      prev.map((task) => {
-        if (task.id !== id) return task;
-        const updated = { ...task, column: targetColumn };
-        persistSingleChange(
-          'kanban_tasks',
-          updated as unknown as Record<string, unknown>,
-          false
-        );
-        return updated;
-      })
+      prev.map((task) =>
+        task.id === id ? { ...task, column: targetColumn } : task
+      )
     );
   };
 
   const handleDeleteKanbanTask = (id: string) => {
     setKanbanTasks((prev) => prev.filter((task) => task.id !== id));
-    deleteSingleChange('kanban_tasks', id);
   };
 
   // SOPs handlers
@@ -599,47 +474,42 @@ function CommandCenterApp() {
       createdAt: Date.now(),
     };
     setSops((prev) => [newSop, ...prev]);
-    persistSingleChange('sops', newSop as unknown as Record<string, unknown>, true);
   };
 
   const handleUpdateSop = (updatedSop: SopChecklist) => {
     setSops((prev) => prev.map((s) => (s.id === updatedSop.id ? updatedSop : s)));
-    persistSingleChange('sops', updatedSop as unknown as Record<string, unknown>, false);
   };
 
   const handleToggleSopStep = (sopId: string, stepId: string) => {
     setSops((prev) =>
-      prev.map((sop) => {
-        if (sop.id !== sopId) return sop;
-        const updated: SopChecklist = {
-          ...sop,
-          steps: sop.steps.map((st) =>
-            st.id === stepId ? { ...st, done: !st.done } : st
-          ),
-        };
-        persistSingleChange('sops', updated as unknown as Record<string, unknown>, false);
-        return updated;
-      })
+      prev.map((sop) =>
+        sop.id === sopId
+          ? {
+              ...sop,
+              steps: sop.steps.map((st) =>
+                st.id === stepId ? { ...st, done: !st.done } : st
+              ),
+            }
+          : sop
+      )
     );
   };
 
   const handleResetSopSteps = (sopId: string) => {
     setSops((prev) =>
-      prev.map((sop) => {
-        if (sop.id !== sopId) return sop;
-        const updated: SopChecklist = {
-          ...sop,
-          steps: sop.steps.map((st) => ({ ...st, done: false })),
-        };
-        persistSingleChange('sops', updated as unknown as Record<string, unknown>, false);
-        return updated;
-      })
+      prev.map((sop) =>
+        sop.id === sopId
+          ? {
+              ...sop,
+              steps: sop.steps.map((st) => ({ ...st, done: false })),
+            }
+          : sop
+      )
     );
   };
 
   const handleDeleteSop = (sopId: string) => {
     setSops((prev) => prev.filter((s) => s.id !== sopId));
-    deleteSingleChange('sops', sopId);
   };
 
   // Client Vault handlers
@@ -650,23 +520,16 @@ function CommandCenterApp() {
       createdAt: Date.now(),
     };
     setClients((prev) => [newClient, ...prev]);
-    persistSingleChange('clients', newClient as unknown as Record<string, unknown>, true);
   };
 
   const handleUpdateClient = (updatedClient: ClientVaultItem) => {
     setClients((prev) =>
       prev.map((c) => (c.id === updatedClient.id ? updatedClient : c))
     );
-    persistSingleChange(
-      'clients',
-      updatedClient as unknown as Record<string, unknown>,
-      false
-    );
   };
 
   const handleDeleteClient = (id: string) => {
     setClients((prev) => prev.filter((c) => c.id !== id));
-    deleteSingleChange('clients', id);
   };
 
   // Templates handlers
@@ -683,23 +546,16 @@ function CommandCenterApp() {
       createdAt: Date.now(),
     };
     setTemplates((prev) => [newTpl, ...prev]);
-    persistSingleChange('templates', newTpl as unknown as Record<string, unknown>, true);
   };
 
   const handleUpdateTemplate = (updatedTpl: TemplateSnippet) => {
     setTemplates((prev) =>
       prev.map((t) => (t.id === updatedTpl.id ? updatedTpl : t))
     );
-    persistSingleChange(
-      'templates',
-      updatedTpl as unknown as Record<string, unknown>,
-      false
-    );
   };
 
   const handleDeleteTemplate = (id: string) => {
     setTemplates((prev) => prev.filter((t) => t.id !== id));
-    deleteSingleChange('templates', id);
   };
 
   const handleResetDemoData = () => {
@@ -845,53 +701,68 @@ function CommandCenterApp() {
         })}
       </nav>
 
-      {/* Cloud Sync & Backup Footer */}
+      {/* Cloudflare CRM Sync & Backup Footer */}
       <div className="px-4 py-4 border-t border-white/[0.08] space-y-3">
         <div className="rounded-xl border border-white/[0.08] bg-[#090B10] p-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#E2E8F0]">
               <Cloud
                 className={`w-3.5 h-3.5 ${
-                  user ? 'text-emerald-400' : 'text-indigo-400'
+                  isCrmConfigured ? 'text-emerald-400' : 'text-indigo-400'
                 }`}
               />
-              {user ? 'Cloud Sync Active' : 'Local + Server Fallback'}
+              {isCrmConfigured ? 'CRM Sync Configured' : 'Local Fallback Active'}
             </span>
           </div>
 
-          {user ? (
+          {isCrmConfigured ? (
             <div className="space-y-2">
-              <p className="text-[11px] text-[#94A3B8] truncate">
-                {user.email || user.displayName || 'Connected account'}
+              <p className="text-[11px] font-mono text-[#94A0B8] truncate">
+                {crmConfig.baseUrl.replace(/^https?:\/\//i, '')}
               </p>
-              <button
-                type="button"
-                onClick={handleCloudSignOut}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-white/10 text-[#CBD5E1] hover:text-white hover:bg-white/[0.05] transition-colors"
-              >
-                <LogOut className="w-3 h-3" />
-                Sign Out
-              </button>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  disabled={isSyncing}
+                  onClick={() => void handlePullFromCrm(crmConfig)}
+                  className="inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-lg border border-white/10 text-[#CBD5E1] hover:text-white hover:bg-white/[0.05] disabled:opacity-50"
+                >
+                  <DownloadCloud className="w-3 h-3 text-indigo-400" />
+                  Load
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCloudModalOpen(true)}
+                  className="inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-lg border border-white/10 text-[#CBD5E1] hover:text-white hover:bg-white/[0.05]"
+                >
+                  <Settings2 className="w-3 h-3" />
+                  Setup
+                </button>
+              </div>
             </div>
           ) : (
             <div className="space-y-2">
               <p className="text-[11px] text-[#64748B] leading-snug">
-                Connect Google for multi-device Cloud Firestore sync.
+                Connect Outreach Engine Pro API to sync across devices.
               </p>
               <button
                 type="button"
-                onClick={handleCloudSignIn}
+                onClick={() => setCloudModalOpen(true)}
                 className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-indigo-600/20 border border-indigo-500/40 text-indigo-200 hover:bg-indigo-600/30 transition-colors"
               >
-                <LogIn className="w-3 h-3" />
-                Connect Cloud Sync
+                <Settings2 className="w-3 h-3" />
+                Configure Cloud Sync
               </button>
             </div>
           )}
 
           {lastSyncedAt && (
             <p className="text-[10px] font-mono text-[#64748B]">
-              Last synced {new Date(lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              Last synced{' '}
+              {new Date(lastSyncedAt).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
             </p>
           )}
         </div>
@@ -998,16 +869,21 @@ function CommandCenterApp() {
 
             <button
               type="button"
-              onClick={handleSyncToCloud}
+              onClick={handleHeaderCloudSyncClick}
               disabled={isSyncing}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-indigo-500/35 bg-indigo-600/15 hover:bg-indigo-600/25 disabled:opacity-60 text-indigo-200 transition-colors whitespace-nowrap shrink-0"
+              title={
+                isCrmConfigured
+                  ? 'Push current state to Cloudflare CRM'
+                  : 'Configure Cloudflare CRM Sync'
+              }
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
               <span className="hidden sm:inline">
-                {isSyncing ? 'Syncing...' : 'Sync to Cloud'}
+                {isSyncing ? 'Syncing...' : 'Cloud Sync'}
               </span>
               <span className="sm:hidden">Sync</span>
             </button>
@@ -1059,8 +935,8 @@ function CommandCenterApp() {
                 role="alert"
                 className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200"
               >
-                Browser localStorage quota reached. Use Download JSON Backup or Sync to
-                Cloud to protect your data.
+                Browser localStorage quota reached. Use Download JSON Backup or Cloud
+                Sync to protect your data.
               </div>
             )}
 
@@ -1124,6 +1000,18 @@ function CommandCenterApp() {
           </div>
         </main>
       </div>
+
+      {/* Cloudflare CRM Cloud Sync Modal */}
+      <CloudSyncModal
+        isOpen={cloudModalOpen}
+        config={crmConfig}
+        isBusy={isSyncing}
+        lastSyncedAt={lastSyncedAt}
+        onClose={() => setCloudModalOpen(false)}
+        onPushToCloud={handlePushToCrm}
+        onPullFromCloud={handlePullFromCrm}
+        onClearConfig={handleClearCrmConfig}
+      />
 
       {/* Global Quick Capture Modal */}
       <QuickCaptureModal

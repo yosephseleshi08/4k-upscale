@@ -16,6 +16,7 @@ export const STORAGE_KEYS = {
   TEMPLATES: 'ridge_kb_templates_v2',
   ACTIVE_TAB: 'ridge_kb_active_tab_v2',
   LAST_SYNC: 'ridge_kb_last_sync_v2',
+  CRM_CONFIG: 'ridge_kb_crm_config_v1',
 } as const;
 
 export const DEFAULT_CHECKLIST: ChecklistItem[] = [
