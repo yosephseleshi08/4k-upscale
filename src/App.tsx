@@ -3,514 +3,459 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useRef, useState } from 'react';
-import { Layers, Settings, Sparkles } from 'lucide-react';
-import { BatchWorkspace } from './components/BatchWorkspace';
-import { ComparisonWorkspace } from './components/ComparisonWorkspace';
-import { DropZone } from './components/DropZone';
-import { SettingsModal } from './components/SettingsModal';
-import type { OutputFormat, SharpnessPreset } from './services/localUpscaler';
+import React, { useEffect, useState } from 'react';
 import {
-  loadSampleAsImageAsset,
-  readFileAsImageAsset,
-  upscaleImageTo4K,
-} from './services/upscaleService';
+  Bookmark,
+  CheckSquare,
+  Kanban,
+  Menu,
+  RotateCcw,
+  X,
+} from 'lucide-react';
+import { ChecklistTab } from './components/ChecklistTab';
+import { KanbanTab } from './components/KanbanTab';
+import { SwipeFileTab } from './components/SwipeFileTab';
+import {
+  DEFAULT_CHECKLIST,
+  DEFAULT_KANBAN_TASKS,
+  DEFAULT_SWIPE_NOTES,
+  STORAGE_KEYS,
+  loadFromStorage,
+  saveToStorage,
+} from './services/storage';
 import type {
-  ImageAsset,
-  SamplePreset,
-  UpscalePhase,
-  UpscaledResult,
+  ChecklistItem,
+  KanbanColumnId,
+  KanbanTask,
+  SwipeNote,
   WorkspaceTab,
-} from './types/upscaler';
+} from './types/workspace';
 
-const STORAGE_KEY_API = 'pixelboost_replicate_api_key';
-const STORAGE_KEY_SIMULATE_ERR = 'pixelboost_simulate_error';
-const STORAGE_KEY_CRM_URL = 'pixelboost_crm_base_url';
-const STORAGE_KEY_CRM_TOKEN = 'pixelboost_crm_secret_token';
-
-const SAMPLE_PRESETS: SamplePreset[] = [
+const TAB_META: Record<
+  WorkspaceTab,
   {
-    id: 'tokyo-architecture',
-    title: 'Tokyo Concrete Museum',
-    category: 'Architecture',
-    src: '/src/assets/images/sample_architecture_tokyo_1795962375565.jpg',
+    label: string;
+    subtitle: string;
+    breadcrumb: string;
+  }
+> = {
+  checklist: {
+    label: 'The Master Checklist',
+    subtitle: 'Gap Tracker · Deep-research questions & founder positioning checks',
+    breadcrumb: 'Master Checklist',
   },
-  {
-    id: 'vintage-camera',
-    title: 'Rangefinder Camera',
-    category: 'Product Macro',
-    src: '/src/assets/images/sample_vintage_camera_1795962377025.jpg',
+  swipe: {
+    label: 'The Swipe File',
+    subtitle: 'Ideas & Assets · Saved web design screenshots, hooks, and inspiration',
+    breadcrumb: 'Swipe File',
   },
-  {
-    id: 'alpine-landscape',
-    title: 'Alpine Morning Mist',
-    category: 'Landscape',
-    src: '/src/assets/images/sample_alpine_landscape_1795962375480.jpg',
+  kanban: {
+    label: 'The Agency Kanban',
+    subtitle: 'Execution Board · Daily studio sprints from Backlog to Done',
+    breadcrumb: 'Agency Kanban',
   },
-];
+};
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('single');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(() =>
+    loadFromStorage<WorkspaceTab>(STORAGE_KEYS.ACTIVE_TAB, 'checklist')
+  );
 
-  const [apiKey, setApiKey] = useState<string>(() => {
-    try {
-      return window.localStorage.getItem(STORAGE_KEY_API) || '';
-    } catch {
-      return '';
-    }
-  });
+  const [checklist, setChecklist] = useState<ChecklistItem[]>(() =>
+    loadFromStorage<ChecklistItem[]>(STORAGE_KEYS.CHECKLIST, DEFAULT_CHECKLIST)
+  );
 
-  const [simulateError, setSimulateError] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem(STORAGE_KEY_SIMULATE_ERR) === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [swipeNotes, setSwipeNotes] = useState<SwipeNote[]>(() =>
+    loadFromStorage<SwipeNote[]>(STORAGE_KEYS.SWIPE_FILE, DEFAULT_SWIPE_NOTES)
+  );
 
-  const [crmBaseUrl, setCrmBaseUrl] = useState<string>(() => {
-    try {
-      return window.localStorage.getItem(STORAGE_KEY_CRM_URL) || '';
-    } catch {
-      return '';
-    }
-  });
+  const [kanbanTasks, setKanbanTasks] = useState<KanbanTask[]>(() =>
+    loadFromStorage<KanbanTask[]>(STORAGE_KEYS.KANBAN, DEFAULT_KANBAN_TASKS)
+  );
 
-  const [crmSecretToken, setCrmSecretToken] = useState<string>(() => {
-    try {
-      return window.localStorage.getItem(STORAGE_KEY_CRM_TOKEN) || '';
-    } catch {
-      return '';
-    }
-  });
-
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [sourceAsset, setSourceAsset] = useState<ImageAsset | null>(null);
-  const [upscaledResult, setUpscaledResult] = useState<UpscaledResult | null>(null);
-  const [phase, setPhase] = useState<UpscalePhase>('idle');
-  const [progressMessage, setProgressMessage] = useState('');
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  const [upscaleError, setUpscaleError] = useState<string | null>(null);
-  const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
-  const [faceEnhance, setFaceEnhance] = useState(false);
-  const [sharpness, setSharpness] = useState<SharpnessPreset>('crisp');
-  const [outputFormat, setOutputFormat] = useState<OutputFormat>('image/png');
-
-  const abortControllerRef = useRef<AbortController | null>(null);
-  const previousResultUrlRef = useRef<string | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
 
   useEffect(() => {
-    if (
-      previousResultUrlRef.current &&
-      previousResultUrlRef.current !== upscaledResult?.url &&
-      previousResultUrlRef.current.startsWith('blob:')
-    ) {
-      URL.revokeObjectURL(previousResultUrlRef.current);
-    }
-    previousResultUrlRef.current = upscaledResult?.url || null;
-  }, [upscaledResult?.url]);
+    saveToStorage(STORAGE_KEYS.ACTIVE_TAB, activeTab);
+  }, [activeTab]);
 
   useEffect(() => {
-    return () => {
-      abortControllerRef.current?.abort();
-      if (previousResultUrlRef.current?.startsWith('blob:')) {
-        URL.revokeObjectURL(previousResultUrlRef.current);
-      }
+    const ok = saveToStorage(STORAGE_KEYS.CHECKLIST, checklist);
+    if (!ok) {
+      setStorageWarning('Browser localStorage quota reached. Older items may not persist.');
+    }
+  }, [checklist]);
+
+  useEffect(() => {
+    const ok = saveToStorage(STORAGE_KEYS.SWIPE_FILE, swipeNotes);
+    if (!ok) {
+      setStorageWarning(
+        'Browser localStorage quota reached while saving image assets. Remove a large screenshot to free space.'
+      );
+    } else {
+      setStorageWarning(null);
+    }
+  }, [swipeNotes]);
+
+  useEffect(() => {
+    const ok = saveToStorage(STORAGE_KEYS.KANBAN, kanbanTasks);
+    if (!ok) {
+      setStorageWarning('Browser localStorage quota reached. Tasks may not persist.');
+    }
+  }, [kanbanTasks]);
+
+  // Checklist handlers
+  const handleAddChecklistItem = (title: string, description: string) => {
+    const newItem: ChecklistItem = {
+      id: `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title,
+      description,
+      completed: false,
+      createdAt: Date.now(),
     };
-  }, []);
-
-  const handleSaveSettings = (
-    newKey: string,
-    nextSimulateError: boolean,
-    nextCrmUrl: string,
-    nextCrmToken: string
-  ) => {
-    setApiKey(newKey);
-    setSimulateError(nextSimulateError);
-    setCrmBaseUrl(nextCrmUrl);
-    setCrmSecretToken(nextCrmToken);
-    try {
-      if (newKey) {
-        window.localStorage.setItem(STORAGE_KEY_API, newKey);
-      } else {
-        window.localStorage.removeItem(STORAGE_KEY_API);
-      }
-      window.localStorage.setItem(
-        STORAGE_KEY_SIMULATE_ERR,
-        nextSimulateError ? 'true' : 'false'
-      );
-      if (nextCrmUrl) {
-        window.localStorage.setItem(STORAGE_KEY_CRM_URL, nextCrmUrl);
-      } else {
-        window.localStorage.removeItem(STORAGE_KEY_CRM_URL);
-      }
-      if (nextCrmToken) {
-        window.localStorage.setItem(STORAGE_KEY_CRM_TOKEN, nextCrmToken);
-      } else {
-        window.localStorage.removeItem(STORAGE_KEY_CRM_TOKEN);
-      }
-    } catch {
-      // Ignore storage quota or private-mode errors
-    }
+    setChecklist((prev) => [newItem, ...prev]);
   };
 
-  const handleFileSelected = async (file: File) => {
-    abortControllerRef.current?.abort();
-    setUploadError(null);
-    setUpscaleError(null);
-
-    try {
-      const asset = await readFileAsImageAsset(file);
-      setSourceAsset(asset);
-      setUpscaledResult(null);
-      setPhase('idle');
-      setProgressMessage('');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to load image file.';
-      setUploadError(msg);
-    }
-  };
-
-  const handleSampleSelected = async (preset: SamplePreset) => {
-    abortControllerRef.current?.abort();
-    setUploadError(null);
-    setUpscaleError(null);
-    setLoadingSampleId(preset.id);
-
-    try {
-      const asset = await loadSampleAsImageAsset(preset.src, preset.title);
-      setSourceAsset(asset);
-      setUpscaledResult(null);
-      setPhase('idle');
-      setProgressMessage('');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to load sample image.';
-      setUploadError(msg);
-    } finally {
-      setLoadingSampleId(null);
-    }
-  };
-
-  const handleUpscale = async () => {
-    if (!sourceAsset) return;
-
-    abortControllerRef.current?.abort();
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    setUpscaleError(null);
-    setPhase('uploading');
-    setProgressMessage(
-      apiKey ? 'Sending image to Replicate...' : 'Running Local GPU 4K Engine...'
+  const handleToggleChecklistItem = (id: string) => {
+    setChecklist((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, completed: !item.completed } : item
+      )
     );
-
-    try {
-      const result = await upscaleImageTo4K(
-        sourceAsset,
-        {
-          apiKey,
-          faceEnhance,
-          sharpness,
-          outputFormat,
-          simulateError,
-        },
-        (message) => {
-          setPhase('processing');
-          setProgressMessage(message);
-        },
-        controller.signal
-      );
-
-      setUpscaledResult(result);
-      setPhase('succeeded');
-      setProgressMessage('');
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        setPhase(upscaledResult ? 'succeeded' : 'idle');
-        setProgressMessage('');
-        return;
-      }
-
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'An unexpected error occurred while upscaling.';
-      setPhase('failed');
-      setUpscaleError(message);
-      setProgressMessage('');
-    }
   };
 
-  const handleCancelUpscale = () => {
-    abortControllerRef.current?.abort();
-    setPhase(upscaledResult ? 'succeeded' : 'idle');
-    setProgressMessage('');
+  const handleUpdateChecklistItem = (
+    id: string,
+    title: string,
+    description: string
+  ) => {
+    setChecklist((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, title, description } : item
+      )
+    );
   };
 
-  const handleResetAsset = () => {
-    abortControllerRef.current?.abort();
-    setSourceAsset(null);
-    setUpscaledResult(null);
-    setPhase('idle');
-    setProgressMessage('');
-    setUploadError(null);
-    setUpscaleError(null);
+  const handleDeleteChecklistItem = (id: string) => {
+    setChecklist((prev) => prev.filter((item) => item.id !== id));
   };
 
-  const hasApiKey = apiKey.trim().length > 0;
+  // Swipe File handlers
+  const handleAddSwipeNote = (
+    text: string,
+    imageDataUrl?: string,
+    imageName?: string
+  ) => {
+    const newNote: SwipeNote = {
+      id: `swp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      text,
+      imageDataUrl,
+      imageName,
+      createdAt: Date.now(),
+    };
+    setSwipeNotes((prev) => [newNote, ...prev]);
+  };
 
-  return (
-    <div className="min-h-screen flex flex-col bg-[#0A0C10] text-[#F4F6FA]">
-      {/* Strict 3-Zone Top Navigation Bar */}
-      <header className="sticky top-0 z-30 bg-[#0A0C10]/90 backdrop-blur-md border-b border-white/[0.08]">
-        <div className="max-w-[1200px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
-          <a
-            href="#workspace"
-            onClick={(e) => {
-              e.preventDefault();
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0"
-          >
-            PixelBoost
-          </a>
+  const handleDeleteSwipeNote = (id: string) => {
+    setSwipeNotes((prev) => prev.filter((note) => note.id !== id));
+  };
 
-          <nav
-            aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-7 text-sm font-medium text-[#94A0B8]"
-          >
-            <button
-              type="button"
-              onClick={() => setActiveTab('single')}
-              className={`hover:text-white transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'single' ? 'text-white' : ''
-              }`}
-            >
-              Single Studio
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('batch')}
-              className={`hover:text-white transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'batch' ? 'text-white' : ''
-              }`}
-            >
-              Batch Queue
-            </button>
-            <a
-              href="#how-it-works"
-              className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              How It Works
-            </a>
-            <button
-              type="button"
-              onClick={() => setIsSettingsOpen(true)}
-              className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              API Setup
-            </button>
-          </nav>
+  // Kanban handlers
+  const handleAddKanbanTask = (
+    title: string,
+    notes: string,
+    column: KanbanColumnId
+  ) => {
+    const newTask: KanbanTask = {
+      id: `tsk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title,
+      notes: notes || undefined,
+      column,
+      createdAt: Date.now(),
+    };
+    setKanbanTasks((prev) => [newTask, ...prev]);
+  };
 
-          <div className="flex items-center shrink-0">
-            <button
-              type="button"
-              onClick={() => setIsSettingsOpen(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg border border-white/12 bg-[#141821] hover:bg-[#1C2230] text-[#F4F6FA] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-            >
-              <Settings className="w-3.5 h-3.5 text-blue-400" aria-hidden="true" />
-              {hasApiKey ? 'Replicate Active' : 'Free Local GPU'}
-            </button>
-          </div>
-        </div>
-      </header>
+  const handleMoveKanbanTask = (id: string, targetColumn: KanbanColumnId) => {
+    setKanbanTasks((prev) =>
+      prev.map((task) =>
+        task.id === id ? { ...task, column: targetColumn } : task
+      )
+    );
+  };
 
-      {/* Main Studio Workspace */}
-      <main id="workspace" className="flex-1">
-        <div className="max-w-[1200px] mx-auto px-6 py-10 md:py-12 space-y-8">
-          {/* Editorial Workspace Header */}
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-white/[0.08] pb-8">
-            <div className="space-y-3 max-w-2xl">
-              <h1 className="font-display text-3xl md:text-4xl font-semibold tracking-tight text-[#F4F6FA] [text-wrap:balance]">
-                Free Unlimited 4K Image Upscaler
-              </h1>
-              <p className="text-sm md:text-base text-[#94A0B8] leading-relaxed">
-                Upscale single photos or batches of 1,000+ PNG and JPG images to crisp 4K
-                directly on your own GPU for $0 — no API key, credits, or rate limits
-                needed.
-              </p>
-            </div>
+  const handleDeleteKanbanTask = (id: string) => {
+    setKanbanTasks((prev) => prev.filter((task) => task.id !== id));
+  };
 
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[#94A0B8] whitespace-nowrap shrink-0">
-              <span>{hasApiKey ? 'Replicate Real-ESRGAN' : 'Local WebGL2 GPU · Free'}</span>
-              <span aria-hidden="true">·</span>
-              <span>Unlimited Images</span>
-              <span aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={() => setIsSettingsOpen(true)}
-                className="text-blue-400 hover:text-blue-300 underline underline-offset-4 transition-colors"
-              >
-                {hasApiKey ? 'Change API key' : 'Optional Replicate key'}
-              </button>
-            </div>
-          </div>
+  const handleResetDemoData = () => {
+    setChecklist(DEFAULT_CHECKLIST);
+    setSwipeNotes(DEFAULT_SWIPE_NOTES);
+    setKanbanTasks(DEFAULT_KANBAN_TASKS);
+    setConfirmReset(false);
+    setStorageWarning(null);
+  };
 
-          {/* Workspace Mode Switcher: Single Image Studio vs Unlimited Batch Queue */}
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div
-              role="tablist"
-              aria-label="Upscaler workspace mode"
-              className="inline-flex items-center p-1 rounded-xl bg-[#11141B] border border-white/[0.08]"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'single'}
-                onClick={() => setActiveTab('single')}
-                className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                  activeTab === 'single'
-                    ? 'bg-blue-600 text-white'
-                    : 'text-[#94A0B8] hover:text-white'
-                }`}
-              >
-                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                Single Image Studio
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'batch'}
-                onClick={() => setActiveTab('batch')}
-                className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                  activeTab === 'batch'
-                    ? 'bg-blue-600 text-white'
-                    : 'text-[#94A0B8] hover:text-white'
-                }`}
-              >
-                <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-                Batch Queue (1,000+ Free)
-              </button>
-            </div>
+  const completedChecklistCount = checklist.filter((i) => i.completed).length;
+  const openTasksCount = kanbanTasks.filter((t) => t.column !== 'done').length;
 
-            <span className="text-xs text-[#7D89A3]">
-              {activeTab === 'batch'
-                ? 'Select a folder or drop hundreds of PNG/JPG files at once'
-                : 'Inspect side-by-side 4K sharpness before downloading'}
+  const navItems: Array<{
+    id: WorkspaceTab;
+    label: string;
+    sublabel: string;
+    metric: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    {
+      id: 'checklist',
+      label: 'Master Checklist',
+      sublabel: 'Gap Tracker',
+      metric: `${completedChecklistCount}/${checklist.length}`,
+      icon: CheckSquare,
+    },
+    {
+      id: 'swipe',
+      label: 'Swipe File',
+      sublabel: 'Ideas & Assets',
+      metric: `${swipeNotes.length}`,
+      icon: Bookmark,
+    },
+    {
+      id: 'kanban',
+      label: 'Agency Kanban',
+      sublabel: 'Execution Board',
+      metric: `${openTasksCount}`,
+      icon: Kanban,
+    },
+  ];
+
+  const currentMeta = TAB_META[activeTab];
+
+  const renderSidebarContent = () => (
+    <div className="flex flex-col h-full bg-[#0D1017] border-r border-white/[0.08]">
+      {/* Studio Brand Zone */}
+      <div className="px-6 py-5 border-b border-white/[0.08]">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <span className="font-display text-base font-bold tracking-tight text-white block whitespace-nowrap">
+              Ridge Creative
+            </span>
+            <span className="text-xs text-[#7D89A3] block mt-0.5">
+              Agency Knowledge Base
             </span>
           </div>
 
-          {/* Active Tab Stage */}
-          {activeTab === 'batch' ? (
-            <BatchWorkspace
-              crmBaseUrl={crmBaseUrl}
-              crmSecretToken={crmSecretToken}
-              onOpenSettings={() => setIsSettingsOpen(true)}
-            />
-          ) : !sourceAsset ? (
-            <DropZone
-              onFileSelected={handleFileSelected}
-              onSampleSelected={handleSampleSelected}
-              samples={SAMPLE_PRESETS}
-              errorMessage={uploadError}
-              loadingSampleId={loadingSampleId}
-            />
-          ) : (
-            <div className="space-y-4">
-              {uploadError && (
-                <div
-                  role="alert"
-                  className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200"
-                >
-                  {uploadError}
-                </div>
-              )}
-              <ComparisonWorkspace
-                sourceAsset={sourceAsset}
-                upscaledResult={upscaledResult}
-                phase={phase}
-                progressMessage={progressMessage}
-                errorMessage={upscaleError}
-                hasApiKey={hasApiKey}
-                faceEnhance={faceEnhance}
-                sharpness={sharpness}
-                outputFormat={outputFormat}
-                onChangeSharpness={setSharpness}
-                onChangeOutputFormat={setOutputFormat}
-                onToggleFaceEnhance={() => setFaceEnhance((prev) => !prev)}
-                onUpscale={handleUpscale}
-                onCancelUpscale={handleCancelUpscale}
-                onResetAsset={handleResetAsset}
-                onReplaceFile={handleFileSelected}
-                onOpenSettings={() => setIsSettingsOpen(true)}
-              />
-            </div>
-          )}
-
-          {/* Mechanism Workflow Summary */}
-          <section
-            id="how-it-works"
-            aria-label="How PixelBoost works"
-            className="pt-8 border-t border-white/[0.08]"
-          >
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-              <div className="space-y-2">
-                <h2 className="text-sm font-semibold text-[#F4F6FA]">
-                  01. Zero API Cost Forever
-                </h2>
-                <p className="text-sm text-[#94A0B8] leading-relaxed">
-                  By default, PixelBoost runs a 16-tap Catmull-Rom bicubic and Contrast
-                  Adaptive Sharpening shader directly on your GPU — zero API tokens or
-                  paid credits needed.
-                </p>
-              </div>
-              <div className="space-y-2">
-                <h2 className="text-sm font-semibold text-[#F4F6FA]">
-                  02. Built for 1,000+ Image Batches
-                </h2>
-                <p className="text-sm text-[#94A0B8] leading-relaxed">
-                  Switch to Batch Queue to load an entire folder of PNG or JPG images,
-                  stream outputs directly to a folder or chunked ZIP archives, and pause
-                  anytime.
-                </p>
-              </div>
-              <div className="space-y-2">
-                <h2 className="text-sm font-semibold text-[#F4F6FA]">
-                  03. Optional Cloud AI
-                </h2>
-                <p className="text-sm text-[#94A0B8] leading-relaxed">
-                  If you ever obtain a Replicate API key later, paste it into API Settings
-                  to optionally route hero photos through Real-ESRGAN on cloud GPUs.
-                </p>
-              </div>
-            </div>
-          </section>
-        </div>
-      </main>
-
-      {/* Clean Minimal Footer */}
-      <footer className="border-t border-white/[0.08] py-6">
-        <div className="max-w-[1200px] mx-auto px-6 flex flex-wrap items-center justify-between gap-4 text-xs text-[#7D89A3]">
-          <span>PixelBoost · Free Local GPU &amp; Cloud 4K Upscaling Studio</span>
           <button
             type="button"
-            onClick={() => setIsSettingsOpen(true)}
-            className="hover:text-[#E2E8F0] transition-colors"
+            onClick={() => setMobileMenuOpen(false)}
+            className="lg:hidden p-1.5 rounded-lg text-[#94A0B8] hover:text-white hover:bg-white/[0.06]"
+            aria-label="Close navigation menu"
           >
-            API Settings
+            <X className="w-4 h-4" />
           </button>
         </div>
-      </footer>
+      </div>
 
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        initialApiKey={apiKey}
-        initialSimulateError={simulateError}
-        initialCrmBaseUrl={crmBaseUrl}
-        initialCrmSecretToken={crmSecretToken}
-        onClose={() => setIsSettingsOpen(false)}
-        onSave={handleSaveSettings}
-      />
+      {/* Primary Sidebar Navigation */}
+      <nav aria-label="Workspace sections" className="flex-1 px-3 py-5 space-y-1.5">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const isActive = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setActiveTab(item.id);
+                setMobileMenuOpen(false);
+              }}
+              aria-current={isActive ? 'page' : undefined}
+              className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+                isActive
+                  ? 'bg-gradient-to-r from-indigo-600/20 to-blue-600/10 text-white border border-indigo-500/35'
+                  : 'text-[#94A0B8] hover:text-white hover:bg-white/[0.04] border border-transparent'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <Icon
+                  className={`w-4 h-4 shrink-0 ${
+                    isActive ? 'text-indigo-400' : 'text-[#64748B]'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <span className="block text-sm font-medium truncate">
+                    {item.label}
+                  </span>
+                  <span className="block text-[11px] text-[#64748B] truncate">
+                    {item.sublabel}
+                  </span>
+                </div>
+              </div>
+
+              <span
+                className={`text-xs font-mono shrink-0 ${
+                  isActive ? 'text-indigo-300' : 'text-[#64748B]'
+                }`}
+              >
+                {item.metric}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Sidebar Footer */}
+      <div className="px-5 py-4 border-t border-white/[0.08] space-y-3">
+        <div className="text-xs text-[#64748B] space-y-0.5">
+          <p className="text-[#94A0B8] font-medium">Ridge Creative Web Studio</p>
+          <p>Auto-saved locally in browser</p>
+        </div>
+
+        {!confirmReset ? (
+          <button
+            type="button"
+            onClick={() => setConfirmReset(true)}
+            className="inline-flex items-center gap-1.5 text-xs text-[#64748B] hover:text-[#CBD5E1] transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+            Restore starter templates
+          </button>
+        ) : (
+          <div className="rounded-lg border border-white/10 bg-[#090B10] p-2.5 space-y-2">
+            <p className="text-[11px] text-[#CBD5E1]">
+              Reset all tabs to starter examples?
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleResetDemoData}
+                className="px-2.5 py-1 text-[11px] font-medium rounded bg-indigo-600 hover:bg-indigo-500 text-white"
+              >
+                Confirm
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmReset(false)}
+                className="px-2.5 py-1 text-[11px] font-medium rounded bg-white/[0.06] hover:bg-white/[0.1] text-[#94A0B8]"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#090B10] text-[#F1F5F9] flex">
+      {/* Desktop Fixed Sidebar */}
+      <aside className="hidden lg:block w-[264px] shrink-0 sticky top-0 h-screen">
+        {renderSidebarContent()}
+      </aside>
+
+      {/* Mobile Drawer Sidebar */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 lg:hidden flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Sidebar navigation"
+        >
+          <div
+            className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <div className="relative w-72 max-w-[85vw] h-full z-10">
+            {renderSidebarContent()}
+          </div>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Contextual Header */}
+        <header className="sticky top-0 z-20 h-16 bg-[#090B10]/90 backdrop-blur-md border-b border-white/[0.08] px-6 flex items-center justify-between gap-6">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 -ml-2 rounded-lg text-[#94A0B8] hover:text-white hover:bg-white/[0.06]"
+              aria-label="Open navigation menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-2 text-sm min-w-0 truncate">
+              <span className="text-[#64748B] whitespace-nowrap">Ridge Creative</span>
+              <span className="text-[#475569]" aria-hidden="true">
+                /
+              </span>
+              <span className="font-medium text-[#F1F5F9] truncate">
+                {currentMeta.breadcrumb}
+              </span>
+            </div>
+          </div>
+
+          <div className="hidden sm:flex items-center gap-3 text-xs font-mono text-[#64748B] whitespace-nowrap shrink-0">
+            <span>{completedChecklistCount}/{checklist.length} gaps resolved</span>
+            <span aria-hidden="true">·</span>
+            <span>{swipeNotes.length} swipe items</span>
+            <span aria-hidden="true">·</span>
+            <span>{openTasksCount} active tasks</span>
+          </div>
+        </header>
+
+        {/* Main Workspace Canvas */}
+        <main className="flex-1 px-6 py-8 md:px-10 md:py-10">
+          <div className="max-w-[1160px] mx-auto space-y-8">
+            <div className="space-y-1.5 border-b border-white/[0.08] pb-6">
+              <h1 className="font-display text-2xl md:text-3xl font-semibold tracking-tight text-[#F1F5F9] [text-wrap:balance]">
+                {currentMeta.label}
+              </h1>
+              <p className="text-sm text-[#94A0B8]">{currentMeta.subtitle}</p>
+            </div>
+
+            {storageWarning && (
+              <div
+                role="alert"
+                className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200"
+              >
+                {storageWarning}
+              </div>
+            )}
+
+            {activeTab === 'checklist' && (
+              <ChecklistTab
+                items={checklist}
+                onAddItem={handleAddChecklistItem}
+                onToggleItem={handleToggleChecklistItem}
+                onUpdateItem={handleUpdateChecklistItem}
+                onDeleteItem={handleDeleteChecklistItem}
+              />
+            )}
+
+            {activeTab === 'swipe' && (
+              <SwipeFileTab
+                notes={swipeNotes}
+                onAddNote={handleAddSwipeNote}
+                onDeleteNote={handleDeleteSwipeNote}
+              />
+            )}
+
+            {activeTab === 'kanban' && (
+              <KanbanTab
+                tasks={kanbanTasks}
+                onAddTask={handleAddKanbanTask}
+                onMoveTask={handleMoveKanbanTask}
+                onDeleteTask={handleDeleteKanbanTask}
+              />
+            )}
+          </div>
+        </main>
+      </div>
     </div>
   );
 }

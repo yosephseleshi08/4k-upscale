@@ -28,18 +28,6 @@
   }
 }
 
-/* Subtle dark transparency checkerboard for PNG previews */
-.checkerboard-dark {
-  background-color: #0e1118;
-  background-image:
-    linear-gradient(45deg, rgba(255, 255, 255, 0.03) 25%, transparent 25%),
-    linear-gradient(-45deg, rgba(255, 255, 255, 0.03) 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.03) 75%),
-    linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.03) 75%);
-  background-size: 20px 20px;
-  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
-}
-
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
