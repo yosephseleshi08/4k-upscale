@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Plus,
+  ArrowLeft,
   Check,
-  Pencil,
-  Trash2,
-  X,
-  ListChecks,
+  ChevronRight,
+  ClipboardCheck,
   FileUp,
+  GripVertical,
+  ListChecks,
+  Pencil,
+  Plus,
+  Settings,
 } from 'lucide-react';
 import type { ChecklistCollection, ChecklistTask } from '../types/vault';
 import {
@@ -14,6 +17,7 @@ import {
   type ParsedChecklistTask,
 } from '../services/markdownImport';
 import { MarkdownImportModal } from './MarkdownImportModal';
+import { ChecklistEditorModal } from './ChecklistEditorModal';
 
 interface ChecklistSectionProps {
   checklists: ChecklistCollection[];
@@ -21,27 +25,24 @@ interface ChecklistSectionProps {
   focusedChecklistId?: string | null;
 }
 
+type ChecklistSubPage = 'workspace' | 'editor';
+
 export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
   checklists,
   onSaveChecklists,
   focusedChecklistId,
 }) => {
-  const [selectedId, setSelectedId] = useState<string | null>(
-    checklists[0]?.id ?? null
-  );
+  const [subPage, setSubPage] = useState<ChecklistSubPage>('workspace');
+  const [workspaceChecklistId, setWorkspaceChecklistId] = useState<
+    string | null
+  >(null);
+  const [editorModalChecklistId, setEditorModalChecklistId] = useState<
+    string | null
+  >(null);
+
+  // Editor creation & markdown import state
   const [creatingList, setCreatingList] = useState(false);
   const [newListTitle, setNewListTitle] = useState('');
-
-  const [renamingListId, setRenamingListId] = useState<string | null>(null);
-  const [renameTitle, setRenameTitle] = useState('');
-
-  const [confirmDeleteListId, setConfirmDeleteListId] = useState<string | null>(
-    null
-  );
-
-  const [newTaskTitle, setNewTaskTitle] = useState('');
-  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
-  const [editingTaskTitle, setEditingTaskTitle] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importPreview, setImportPreview] = useState<{
@@ -50,27 +51,64 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
     tasks: ParsedChecklistTask[];
   } | null>(null);
 
+  // Workspace HTML5 drag-and-drop state
+  const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    id: string;
+    position: 'above' | 'below';
+  } | null>(null);
+
   useEffect(() => {
     if (focusedChecklistId) {
       const exists = checklists.some((c) => c.id === focusedChecklistId);
-      if (exists) setSelectedId(focusedChecklistId);
+      if (exists) {
+        setSubPage('workspace');
+        setWorkspaceChecklistId(focusedChecklistId);
+      }
     }
   }, [focusedChecklistId, checklists]);
 
   useEffect(() => {
-    if (checklists.length === 0) {
-      setSelectedId(null);
-      return;
+    if (
+      workspaceChecklistId &&
+      !checklists.some((c) => c.id === workspaceChecklistId)
+    ) {
+      setWorkspaceChecklistId(null);
     }
-    if (!selectedId || !checklists.some((c) => c.id === selectedId)) {
-      setSelectedId(checklists[0].id);
-    }
-  }, [checklists, selectedId]);
+  }, [checklists, workspaceChecklistId]);
 
-  const activeChecklist = useMemo(
-    () => checklists.find((c) => c.id === selectedId) ?? null,
-    [checklists, selectedId]
+  useEffect(() => {
+    if (
+      editorModalChecklistId &&
+      !checklists.some((c) => c.id === editorModalChecklistId)
+    ) {
+      setEditorModalChecklistId(null);
+    }
+  }, [checklists, editorModalChecklistId]);
+
+  const activeWorkspaceChecklist = useMemo(
+    () => checklists.find((c) => c.id === workspaceChecklistId) ?? null,
+    [checklists, workspaceChecklistId]
   );
+
+  const activeEditorChecklist = useMemo(
+    () => checklists.find((c) => c.id === editorModalChecklistId) ?? null,
+    [checklists, editorModalChecklistId]
+  );
+
+  // Shared state mutations (instantly syncs both Workspace & Editor + persists)
+  const updateChecklistTasks = (
+    checklistId: string,
+    updater: (tasks: ChecklistTask[]) => ChecklistTask[],
+    immediate = true
+  ) => {
+    const next = checklists.map((list) =>
+      list.id === checklistId
+        ? { ...list, tasks: updater(list.tasks), updatedAt: Date.now() }
+        : list
+    );
+    onSaveChecklists(next, immediate);
+  };
 
   const handleCreateChecklist = (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,61 +122,37 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
       createdAt: now,
       updatedAt: now,
     };
-    const next = [created, ...checklists];
-    onSaveChecklists(next, true);
-    setSelectedId(created.id);
+    onSaveChecklists([created, ...checklists], true);
     setNewListTitle('');
     setCreatingList(false);
+    setEditorModalChecklistId(created.id);
   };
 
-  const handleRenameChecklist = (id: string) => {
-    const trimmed = renameTitle.trim();
-    if (!trimmed) {
-      setRenamingListId(null);
-      return;
-    }
+  const handleRenameChecklist = (id: string, title: string) => {
     const next = checklists.map((list) =>
-      list.id === id ? { ...list, title: trimmed, updatedAt: Date.now() } : list
+      list.id === id ? { ...list, title, updatedAt: Date.now() } : list
     );
     onSaveChecklists(next, true);
-    setRenamingListId(null);
   };
 
   const handleDeleteChecklist = (id: string) => {
     const next = checklists.filter((list) => list.id !== id);
     onSaveChecklists(next, true);
-    setConfirmDeleteListId(null);
   };
 
-  const updateActiveTasks = (
-    updater: (tasks: ChecklistTask[]) => ChecklistTask[],
-    immediate = true
-  ) => {
-    if (!activeChecklist) return;
-    const next = checklists.map((list) =>
-      list.id === activeChecklist.id
-        ? { ...list, tasks: updater(list.tasks), updatedAt: Date.now() }
-        : list
-    );
-    onSaveChecklists(next, immediate);
-  };
-
-  const handleAddTask = (e: React.FormEvent) => {
-    e.preventDefault();
-    const title = newTaskTitle.trim();
-    if (!title || !activeChecklist) return;
+  const handleAddTask = (checklistId: string, title: string) => {
     const task: ChecklistTask = {
       id: `task_${crypto.randomUUID()}`,
       title,
       completed: false,
       createdAt: Date.now(),
     };
-    updateActiveTasks((tasks) => [...tasks, task], true);
-    setNewTaskTitle('');
+    updateChecklistTasks(checklistId, (tasks) => [...tasks, task], true);
   };
 
-  const handleToggleTask = (taskId: string) => {
-    updateActiveTasks(
+  const handleToggleTask = (checklistId: string, taskId: string) => {
+    updateChecklistTasks(
+      checklistId,
       (tasks) =>
         tasks.map((t) =>
           t.id === taskId ? { ...t, completed: !t.completed } : t
@@ -147,25 +161,32 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
     );
   };
 
-  const handleSaveTaskRename = (taskId: string) => {
-    const trimmed = editingTaskTitle.trim();
-    if (!trimmed) {
-      setEditingTaskId(null);
-      return;
-    }
-    updateActiveTasks(
+  const handleRenameTask = (
+    checklistId: string,
+    taskId: string,
+    title: string
+  ) => {
+    updateChecklistTasks(
+      checklistId,
       (tasks) =>
-        tasks.map((t) => (t.id === taskId ? { ...t, title: trimmed } : t)),
+        tasks.map((t) => (t.id === taskId ? { ...t, title } : t)),
       true
     );
-    setEditingTaskId(null);
   };
 
-  const handleDeleteTask = (taskId: string) => {
-    updateActiveTasks(
+  const handleDeleteTask = (checklistId: string, taskId: string) => {
+    updateChecklistTasks(
+      checklistId,
       (tasks) => tasks.filter((t) => t.id !== taskId),
       true
     );
+  };
+
+  const handleReorderTasks = (
+    checklistId: string,
+    reorderedTasks: ChecklistTask[]
+  ) => {
+    updateChecklistTasks(checklistId, () => reorderedTasks, true);
   };
 
   const handleMarkdownFileChange = async (
@@ -204,353 +225,509 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
     };
 
     onSaveChecklists([created, ...checklists], true);
-    setSelectedId(created.id);
     setImportPreview(null);
+    setEditorModalChecklistId(created.id);
+  };
+
+  // Workspace drag-and-drop handlers
+  const handleWorkspaceDragStart = (e: React.DragEvent, taskId: string) => {
+    setDraggedTaskId(taskId);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', taskId);
+  };
+
+  const handleWorkspaceDragOver = (e: React.DragEvent, targetId: string) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (!draggedTaskId || draggedTaskId === targetId) {
+      if (dropTarget) setDropTarget(null);
+      return;
+    }
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const position = e.clientY < rect.top + rect.height / 2 ? 'above' : 'below';
+    if (
+      dropTarget?.id !== targetId ||
+      dropTarget?.position !== position
+    ) {
+      setDropTarget({ id: targetId, position });
+    }
+  };
+
+  const handleWorkspaceDrop = (e: React.DragEvent, targetId: string) => {
+    e.preventDefault();
+    if (!activeWorkspaceChecklist) return;
+    const sourceId = draggedTaskId || e.dataTransfer.getData('text/plain');
+    if (!sourceId || sourceId === targetId) {
+      setDraggedTaskId(null);
+      setDropTarget(null);
+      return;
+    }
+
+    const fromIndex = activeWorkspaceChecklist.tasks.findIndex(
+      (t) => t.id === sourceId
+    );
+    const targetIndex = activeWorkspaceChecklist.tasks.findIndex(
+      (t) => t.id === targetId
+    );
+    if (fromIndex === -1 || targetIndex === -1) {
+      setDraggedTaskId(null);
+      setDropTarget(null);
+      return;
+    }
+
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const position = e.clientY < rect.top + rect.height / 2 ? 'above' : 'below';
+
+    const updated = [...activeWorkspaceChecklist.tasks];
+    const [moved] = updated.splice(fromIndex, 1);
+    const adjustedTargetIndex = updated.findIndex((t) => t.id === targetId);
+    const insertAt =
+      position === 'above' ? adjustedTargetIndex : adjustedTargetIndex + 1;
+    updated.splice(insertAt, 0, moved);
+
+    handleReorderTasks(activeWorkspaceChecklist.id, updated);
+    setDraggedTaskId(null);
+    setDropTarget(null);
+  };
+
+  const handleWorkspaceDragEnd = () => {
+    setDraggedTaskId(null);
+    setDropTarget(null);
   };
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Top Header + Workspace / Editor Sub-Navigation Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
             Checklist
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Organize separate checklists and track tasks cleanly.
+            {subPage === 'workspace'
+              ? 'Focus on checking off tasks and dragging them into order.'
+              : 'Create, rename, organize, and delete your checklists.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".md,.markdown,text/markdown,text/plain"
-            onChange={(e) => void handleMarkdownFileChange(e)}
-            className="hidden"
-          />
+        <div
+          role="tablist"
+          aria-label="Checklist sub-pages"
+          className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-[#131720] border border-slate-200 dark:border-slate-800 shrink-0"
+        >
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131720] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            role="tab"
+            aria-selected={subPage === 'workspace'}
+            onClick={() => setSubPage('workspace')}
+            className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+              subPage === 'workspace'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
           >
-            <FileUp className="w-4 h-4" />
-            <span>Import .md</span>
+            <ClipboardCheck className="w-4 h-4" />
+            <span>Workspace</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setCreatingList(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0"
+            role="tab"
+            aria-selected={subPage === 'editor'}
+            onClick={() => setSubPage('editor')}
+            className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+              subPage === 'editor'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
           >
-            <Plus className="w-4 h-4" />
-            <span>New Checklist</span>
+            <Settings className="w-4 h-4" />
+            <span>Editor</span>
           </button>
         </div>
       </div>
 
-      {creatingList && (
-        <form
-          onSubmit={handleCreateChecklist}
-          className="flex flex-wrap items-center gap-2 p-4 rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 shadow-xs"
-        >
-          <input
-            type="text"
-            value={newListTitle}
-            onChange={(e) => setNewListTitle(e.target.value)}
-            autoFocus
-            placeholder="Checklist title (e.g., Weekend Groceries, Packing List)"
-            className="flex-1 min-w-[220px] px-3.5 py-2 rounded-lg text-sm bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600"
-          />
-          <div className="flex items-center gap-2">
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors whitespace-nowrap"
-            >
-              Create
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setCreatingList(false);
-                setNewListTitle('');
-              }}
-              className="px-3 py-2 rounded-lg text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
-
-      {checklists.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-800 bg-white/70 dark:bg-[#131720]/60 p-12 text-center">
-          <ListChecks className="w-9 h-9 mx-auto mb-3 text-slate-400 dark:text-slate-500" />
-          <h2 className="text-base font-medium text-slate-900 dark:text-slate-100 mb-1">
-            No checklists yet
-          </h2>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mb-5">
-            Create your first checklist to start tracking tasks.
-          </p>
-          <button
-            type="button"
-            onClick={() => setCreatingList(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Create Checklist</span>
-          </button>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Checklists Selector */}
-          <div className="lg:col-span-4 space-y-2">
-            {checklists.map((list) => {
-              const isSelected = list.id === activeChecklist?.id;
-              const doneCount = list.tasks.filter((t) => t.completed).length;
-              const totalCount = list.tasks.length;
-              return (
-                <div
-                  key={list.id}
-                  onClick={() => {
-                    if (renamingListId !== list.id) {
-                      setSelectedId(list.id);
-                    }
-                  }}
-                  className={`group rounded-xl border p-3.5 cursor-pointer transition-colors ${
-                    isSelected
-                      ? 'bg-white dark:bg-[#131720] border-slate-400 dark:border-slate-600 shadow-xs'
-                      : 'bg-white/60 dark:bg-[#131720]/50 border-slate-200 dark:border-slate-800/80 hover:bg-white dark:hover:bg-[#131720]'
-                  }`}
+      {/* ===================================================================== */}
+      {/* SUB-PAGE 1: WORKSPACE (The Daily Driver)                              */}
+      {/* ===================================================================== */}
+      {subPage === 'workspace' && (
+        <>
+          {checklists.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-800 bg-white/70 dark:bg-[#131720]/60 p-12 text-center">
+              <ListChecks className="w-9 h-9 mx-auto mb-3 text-slate-400 dark:text-slate-500" />
+              <h2 className="text-base font-medium text-slate-900 dark:text-slate-100 mb-1">
+                No checklists available yet
+              </h2>
+              <p className="text-sm text-slate-500 dark:text-slate-400 mb-5">
+                Switch to the Editor tab to create or import your first checklist.
+              </p>
+              <button
+                type="button"
+                onClick={() => setSubPage('editor')}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors"
+              >
+                <Settings className="w-4 h-4" />
+                <span>Go to Editor</span>
+              </button>
+            </div>
+          ) : activeWorkspaceChecklist ? (
+            /* Focused Task View for the selected checklist */
+            <div className="bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs p-5 sm:p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceChecklistId(null)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
                 >
-                  {renamingListId === list.id ? (
-                    <div
-                      className="flex items-center gap-1.5"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <input
-                        type="text"
-                        value={renameTitle}
-                        onChange={(e) => setRenameTitle(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') handleRenameChecklist(list.id);
-                          if (e.key === 'Escape') setRenamingListId(null);
-                        }}
-                        autoFocus
-                        className="flex-1 min-w-0 px-2.5 py-1 rounded-md text-sm bg-slate-50 dark:bg-[#0B0D12] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleRenameChecklist(list.id)}
-                        aria-label="Save checklist title"
-                        className="p-1.5 rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setRenamingListId(null)}
-                        aria-label="Cancel rename"
-                        className="p-1.5 rounded-md text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                          {list.title}
-                        </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                          {totalCount === 0
-                            ? 'No tasks'
-                            : `${doneCount} of ${totalCount} completed`}
-                        </p>
-                      </div>
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>All Checklists</span>
+                </button>
 
-                      <div
-                        className="flex items-center gap-1 shrink-0"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRenamingListId(list.id);
-                            setRenameTitle(list.title);
-                          }}
-                          aria-label={`Rename ${list.title}`}
-                          className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteListId(list.id)}
-                          aria-label={`Delete ${list.title}`}
-                          className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {confirmDeleteListId === list.id && (
-                    <div
-                      className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <span className="text-xs text-rose-600 dark:text-rose-400 font-medium">
-                        Delete checklist?
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteChecklist(list.id)}
-                          className="px-2.5 py-1 rounded-md text-xs font-medium bg-rose-600 text-white hover:bg-rose-700 transition-colors"
-                        >
-                          Delete
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteListId(null)}
-                          className="px-2.5 py-1 rounded-md text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Active Checklist Tasks */}
-          {activeChecklist && (
-            <div className="lg:col-span-8 bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs p-5 sm:p-6 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-200 dark:border-slate-800">
-                <div>
-                  <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-                    {activeChecklist.title}
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                    {activeChecklist.tasks.filter((t) => t.completed).length} /{' '}
-                    {activeChecklist.tasks.length} tasks done
-                  </p>
-                </div>
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                  {
+                    activeWorkspaceChecklist.tasks.filter((t) => t.completed)
+                      .length
+                  }{' '}
+                  / {activeWorkspaceChecklist.tasks.length} completed
+                </span>
               </div>
 
-              <form onSubmit={handleAddTask} className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={newTaskTitle}
-                  onChange={(e) => setNewTaskTitle(e.target.value)}
-                  placeholder="Add a task..."
-                  className="flex-1 px-3.5 py-2 rounded-lg text-sm bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600"
-                />
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Add Task</span>
-                </button>
-              </form>
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
+                    {activeWorkspaceChecklist.title}
+                  </h2>
+                  {activeWorkspaceChecklist.tasks.length > 1 && (
+                    <span className="text-xs text-slate-400 dark:text-slate-500">
+                      Drag tasks to reorder
+                    </span>
+                  )}
+                </div>
 
-              {activeChecklist.tasks.length === 0 ? (
-                <p className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                  No tasks in this checklist yet. Add one above.
-                </p>
+                {activeWorkspaceChecklist.tasks.length > 0 && (
+                  <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-500 transition-all duration-200"
+                      style={{
+                        width: `${Math.round(
+                          (activeWorkspaceChecklist.tasks.filter(
+                            (t) => t.completed
+                          ).length /
+                            activeWorkspaceChecklist.tasks.length) *
+                            100
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {activeWorkspaceChecklist.tasks.length === 0 ? (
+                <div className="py-10 text-center space-y-2">
+                  <p className="text-sm text-slate-500 dark:text-slate-400">
+                    This checklist has no tasks yet.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubPage('editor');
+                      setEditorModalChecklistId(activeWorkspaceChecklist.id);
+                    }}
+                    className="text-xs font-medium text-slate-700 dark:text-slate-300 underline underline-offset-2"
+                  >
+                    Add tasks in Editor
+                  </button>
+                </div>
               ) : (
                 <ul className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {activeChecklist.tasks.map((task) => {
-                    const isEditing = editingTaskId === task.id;
+                  {activeWorkspaceChecklist.tasks.map((task) => {
+                    const isDragging = draggedTaskId === task.id;
+                    const showDropAbove =
+                      dropTarget?.id === task.id &&
+                      dropTarget.position === 'above';
+                    const showDropBelow =
+                      dropTarget?.id === task.id &&
+                      dropTarget.position === 'below';
+
                     return (
                       <li
                         key={task.id}
-                        className="py-3 flex items-center justify-between gap-3 group"
+                        draggable
+                        onDragStart={(e) => handleWorkspaceDragStart(e, task.id)}
+                        onDragOver={(e) => handleWorkspaceDragOver(e, task.id)}
+                        onDrop={(e) => handleWorkspaceDrop(e, task.id)}
+                        onDragEnd={handleWorkspaceDragEnd}
+                        className={`py-3.5 px-2 -mx-2 rounded-lg flex items-center gap-3 select-none transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/30 ${
+                          isDragging ? 'opacity-45' : ''
+                        } ${
+                          showDropAbove
+                            ? 'border-t-2 border-t-slate-900 dark:border-t-slate-100'
+                            : ''
+                        } ${
+                          showDropBelow
+                            ? 'border-b-2 border-b-slate-900 dark:border-b-slate-100'
+                            : ''
+                        }`}
                       >
-                        <div className="flex items-center gap-3 flex-1 min-w-0">
-                          <button
-                            type="button"
-                            role="checkbox"
-                            aria-checked={task.completed}
-                            aria-label={`Mark "${task.title}" as ${
-                              task.completed ? 'incomplete' : 'completed'
-                            }`}
-                            onClick={() => handleToggleTask(task.id)}
-                            className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
-                              task.completed
-                                ? 'bg-emerald-600 border-emerald-600 text-white dark:bg-emerald-500 dark:border-emerald-500'
-                                : 'bg-white dark:bg-[#0B0D12] border-slate-300 dark:border-slate-700 hover:border-slate-500 dark:hover:border-slate-500'
-                            }`}
-                          >
-                            {task.completed && (
-                              <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                            )}
-                          </button>
+                        <span
+                          aria-hidden="true"
+                          title="Drag to reorder"
+                          className="text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-400 cursor-grab active:cursor-grabbing shrink-0"
+                        >
+                          <GripVertical className="w-4 h-4" />
+                        </span>
 
-                          {isEditing ? (
-                            <input
-                              type="text"
-                              value={editingTaskTitle}
-                              onChange={(e) => setEditingTaskTitle(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') handleSaveTaskRename(task.id);
-                                if (e.key === 'Escape') setEditingTaskId(null);
-                              }}
-                              onBlur={() => handleSaveTaskRename(task.id)}
-                              autoFocus
-                              className="flex-1 px-2.5 py-1 rounded-md text-sm bg-slate-50 dark:bg-[#0B0D12] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none"
-                            />
-                          ) : (
-                            <span
-                              onClick={() => handleToggleTask(task.id)}
-                              className={`text-sm cursor-pointer select-none break-words transition-colors ${
-                                task.completed
-                                  ? 'line-through text-slate-400 dark:text-slate-500'
-                                  : 'text-slate-800 dark:text-slate-200'
-                              }`}
-                            >
-                              {task.title}
-                            </span>
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={task.completed}
+                          aria-label={`Mark "${task.title}" as ${
+                            task.completed ? 'incomplete' : 'completed'
+                          }`}
+                          onClick={() =>
+                            handleToggleTask(
+                              activeWorkspaceChecklist.id,
+                              task.id
+                            )
+                          }
+                          className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                            task.completed
+                              ? 'bg-emerald-600 border-emerald-600 text-white dark:bg-emerald-500 dark:border-emerald-500'
+                              : 'bg-white dark:bg-[#0B0D12] border-slate-300 dark:border-slate-700 hover:border-slate-500 dark:hover:border-slate-500'
+                          }`}
+                        >
+                          {task.completed && (
+                            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
                           )}
-                        </div>
+                        </button>
 
-                        {!isEditing && (
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingTaskId(task.id);
-                                setEditingTaskTitle(task.title);
-                              }}
-                              aria-label={`Edit ${task.title}`}
-                              className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteTask(task.id)}
-                              aria-label={`Delete ${task.title}`}
-                              className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        )}
+                        <span
+                          onClick={() =>
+                            handleToggleTask(
+                              activeWorkspaceChecklist.id,
+                              task.id
+                            )
+                          }
+                          className={`flex-1 text-sm cursor-pointer break-words transition-colors ${
+                            task.completed
+                              ? 'line-through text-slate-400 dark:text-slate-500'
+                              : 'text-slate-800 dark:text-slate-200'
+                          }`}
+                        >
+                          {task.title}
+                        </span>
                       </li>
                     );
                   })}
                 </ul>
               )}
             </div>
+          ) : (
+            /* Clean List of Checklists */
+            <div className="space-y-2.5">
+              {checklists.map((list) => {
+                const totalCount = list.tasks.length;
+                const doneCount = list.tasks.filter((t) => t.completed).length;
+                const pct =
+                  totalCount > 0
+                    ? Math.round((doneCount / totalCount) * 100)
+                    : 0;
+
+                return (
+                  <button
+                    key={list.id}
+                    type="button"
+                    onClick={() => setWorkspaceChecklistId(list.id)}
+                    className="w-full text-left rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600 p-4 sm:p-5 shadow-xs transition-colors flex items-center justify-between gap-4 group"
+                  >
+                    <div className="flex-1 min-w-0 space-y-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="text-base font-medium text-slate-900 dark:text-slate-100 truncate">
+                          {list.title}
+                        </p>
+                        <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                          {totalCount === 0
+                            ? 'No tasks'
+                            : `${doneCount} / ${totalCount} done`}
+                        </span>
+                      </div>
+
+                      <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-500 transition-all duration-200"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200 shrink-0 transition-colors" />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ===================================================================== */}
+      {/* SUB-PAGE 2: EDITOR (Management)                                       */}
+      {/* ===================================================================== */}
+      {subPage === 'editor' && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 tabular-nums">
+              {checklists.length}{' '}
+              {checklists.length === 1 ? 'Checklist' : 'Checklists'} · Click any
+              card to edit
+            </p>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".md,.markdown,text/markdown,text/plain"
+                onChange={(e) => void handleMarkdownFileChange(e)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131720] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              >
+                <FileUp className="w-4 h-4" />
+                <span>Import .md</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCreatingList(true)}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>New Checklist</span>
+              </button>
+            </div>
+          </div>
+
+          {creatingList && (
+            <form
+              onSubmit={handleCreateChecklist}
+              className="flex flex-wrap items-center gap-2 p-4 rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 shadow-xs"
+            >
+              <input
+                type="text"
+                value={newListTitle}
+                onChange={(e) => setNewListTitle(e.target.value)}
+                autoFocus
+                placeholder="Checklist title (e.g., Weekend Groceries, Packing List)"
+                className="flex-1 min-w-[220px] px-3.5 py-2 rounded-lg text-sm bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600"
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors whitespace-nowrap"
+                >
+                  Create
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatingList(false);
+                    setNewListTitle('');
+                  }}
+                  className="px-3 py-2 rounded-lg text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          {checklists.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-800 bg-white/70 dark:bg-[#131720]/60 p-12 text-center">
+              <ListChecks className="w-9 h-9 mx-auto mb-3 text-slate-400 dark:text-slate-500" />
+              <h2 className="text-base font-medium text-slate-900 dark:text-slate-100 mb-1">
+                No checklists yet
+              </h2>
+              <p className="text-sm text-slate-500 dark:text-slate-400 mb-5">
+                Create a checklist from scratch or import one from a Markdown file.
+              </p>
+              <button
+                type="button"
+                onClick={() => setCreatingList(true)}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create Checklist</span>
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {checklists.map((list) => {
+                const totalCount = list.tasks.length;
+                const doneCount = list.tasks.filter((t) => t.completed).length;
+                const pct =
+                  totalCount > 0
+                    ? Math.round((doneCount / totalCount) * 100)
+                    : 0;
+
+                return (
+                  <button
+                    key={list.id}
+                    type="button"
+                    onClick={() => setEditorModalChecklistId(list.id)}
+                    className="text-left rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600 p-5 shadow-xs transition-colors flex flex-col justify-between gap-4 group"
+                  >
+                    <div className="flex items-start justify-between gap-3 w-full">
+                      <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 line-clamp-2 break-words">
+                        {list.title}
+                      </h3>
+                      <span className="p-1.5 rounded-lg text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200 group-hover:bg-slate-100 dark:group-hover:bg-slate-800 shrink-0 transition-colors">
+                        <Pencil className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+
+                    <div className="w-full space-y-2">
+                      <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                        <span>
+                          {totalCount} {totalCount === 1 ? 'task' : 'tasks'}
+                        </span>
+                        <span>
+                          {totalCount === 0
+                            ? 'Empty'
+                            : `${doneCount} completed`}
+                        </span>
+                      </div>
+
+                      <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-500 transition-all duration-200"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           )}
         </div>
       )}
 
+      {/* Editor Modal */}
+      <ChecklistEditorModal
+        checklist={activeEditorChecklist}
+        onClose={() => setEditorModalChecklistId(null)}
+        onRenameChecklist={handleRenameChecklist}
+        onAddTask={handleAddTask}
+        onToggleTask={handleToggleTask}
+        onRenameTask={handleRenameTask}
+        onDeleteTask={handleDeleteTask}
+        onReorderTasks={handleReorderTasks}
+        onDeleteChecklist={handleDeleteChecklist}
+      />
+
+      {/* Markdown Import Preview Modal */}
       <MarkdownImportModal
         mode="checklist"
         isOpen={Boolean(importPreview)}
